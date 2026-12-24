@@ -1,0 +1,112 @@
+import "server-only";
+import { HTE_ITEMS, STUDENT_INTERN_ITEMS, TRAINING_SUPERVISOR_COUNT } from "./forms";
+import { db } from "./db";
+
+const str = (fd: FormData, key: string) => String(fd.get(key) ?? "").trim();
+
+type Parsed<T> = { error: string } | { data: T };
+
+export function parseStudentInternEval(fd: FormData): Parsed<{
+  ratings: number[];
+  technicalSkills: string[];
+  jobDescription: string;
+  recommendation: string;
+  evaluatorName: string;
+  evaluatorPosition: string;
+  evaluatorEmail: string;
+  evaluationDate: Date;
+  signature: string | null;
+}> {
+  const ratings: number[] = [];
+  for (let i = 0; i < STUDENT_INTERN_ITEMS.length; i++) {
+    const raw = str(fd, `rating_${i}`);
+    const n = Number(raw);
+    const max = STUDENT_INTERN_ITEMS[i].max;
+    if (raw === "" || !Number.isFinite(n)) return { error: `Enter a rating for criterion ${i + 1}.` };
+    if (n < 0 || n > max) return { error: `Criterion ${i + 1} must be between 0% and ${max}%.` };
+    ratings.push(Math.round(n * 100) / 100);
+  }
+  // Criterion 10 "Please specify" lines are optional
+  const technicalSkills = [0, 1, 2, 3, 4].map((i) => str(fd, `skill_${i}`)).filter(Boolean);
+  const evaluatorName = str(fd, "evaluatorName");
+  const evaluatorPosition = str(fd, "evaluatorPosition");
+  const evaluatorEmail = str(fd, "evaluatorEmail");
+  const date = str(fd, "evaluationDate");
+  if (!evaluatorName || !evaluatorPosition || !evaluatorEmail) return { error: "Fill in your name, position, and email address." };
+  const evaluationDate = date ? new Date(`${date}T00:00:00`) : new Date();
+  if (Number.isNaN(evaluationDate.getTime())) return { error: "Enter a valid date of evaluation." };
+  const signature = str(fd, "signature");
+  if (signature && !signature.startsWith("data:image/png;base64,")) return { error: "The signature could not be read. Clear it and sign again." };
+  return {
+    data: {
+      ratings,
+      technicalSkills,
+      jobDescription: str(fd, "jobDescription"),
+      recommendation: str(fd, "recommendation"),
+      evaluatorName,
+      evaluatorPosition,
+      evaluatorEmail,
+      evaluationDate,
+      signature: signature || null,
+    },
+  };
+}
+
+function parseScale(fd: FormData, count: number, label: (i: number) => string) {
+  const ratings: number[] = [];
+  const remarks: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const n = Number(str(fd, `rating_${i}`));
+    if (![1, 2, 3, 4, 5].includes(n)) return { error: `Choose a rating for ${label(i)}.` } as const;
+    ratings.push(n);
+    remarks.push(str(fd, `remark_${i}`));
+  }
+  return { ratings, remarks } as const;
+}
+
+export function parseSupervisorEval(
+  fd: FormData,
+): Parsed<{ ratings: number[]; remarks: string[]; comments: string; evaluationDate: Date }> {
+  const r = parseScale(fd, TRAINING_SUPERVISOR_COUNT, (i) => `item ${i + 1}`);
+  if ("error" in r) return { error: r.error! };
+  const dateStr = str(fd, "evaluationDate");
+  const evaluationDate = dateStr ? new Date(`${dateStr}T00:00:00`) : new Date();
+  if (Number.isNaN(evaluationDate.getTime())) return { error: "Enter a valid date of evaluation." };
+  return { data: { ratings: [...r.ratings], remarks: [...r.remarks], comments: str(fd, "comments"), evaluationDate } };
+}
+
+export function parseHteEval(fd: FormData): Parsed<{
+  ratings: number[];
+  remarks: string[];
+  strengths: string;
+  improvements: string;
+  recommendations: string;
+}> {
+  const r = parseScale(fd, HTE_ITEMS.length, (i) => `indicator ${"ABCDEFGHI"[i]}`);
+  if ("error" in r) return { error: r.error! };
+  return {
+    data: {
+      ratings: [...r.ratings],
+      remarks: [...r.remarks],
+      strengths: str(fd, "strengths"),
+      improvements: str(fd, "improvements"),
+      recommendations: str(fd, "recommendations"),
+    },
+  };
+}
+
+/** Lowercase letters and digits only, so "K-GOLD Beauty" and "KGOLD BEAUTY" compare equal. */
+function normalizeName(name: string) {
+  return name.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+/** Finds an HTE by name ignoring case and punctuation, creating it if none matches. */
+export async function findOrCreateHte(name: string) {
+  const clean = name.replace(/\s+/g, " ").trim();
+  if (!clean) return null;
+  const key = normalizeName(clean);
+  const all = await db.hte.findMany({ select: { id: true, name: true } });
+  const match = all.find((h) => normalizeName(h.name) === key);
+  if (match) return match.id;
+  return (await db.hte.create({ data: { name: clean } })).id;
+}

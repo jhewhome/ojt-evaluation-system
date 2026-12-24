@@ -1,0 +1,19 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env.production
+    volumes:
+      - ojt-data:/data
+    # No published ports: only the Cloudflare Tunnel below can reach the app.
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    env_file: .env.production
+    depends_on:
+      - app
+
+volumes:
+  ojt-data:

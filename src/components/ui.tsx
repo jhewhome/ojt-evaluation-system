@@ -1,0 +1,129 @@
+import Link from "next/link";
+import type { ReactNode } from "react";
+import type { FormStatus } from "@/lib/data";
+
+const STATUS_STYLE: Record<FormStatus, { label: string; className: string }> = {
+  NOT_STARTED: { label: "Not started", className: "bg-stone-100 text-stone-600" },
+  SUBMITTED: { label: "Submitted", className: "bg-sky-100 text-sky-800" },
+  SIGNED: { label: "Signed copy", className: "bg-emerald-100 text-emerald-800" },
+};
+
+export function StatusBadge({ status }: { status: FormStatus }) {
+  const s = STATUS_STYLE[status];
+  return <span className={`inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${s.className}`}>{s.label}</span>;
+}
+
+export function Pill({ children, tone = "stone" }: { children: ReactNode; tone?: "stone" | "amber" | "emerald" | "red" }) {
+  const tones = {
+    stone: "bg-stone-100 text-stone-700",
+    amber: "bg-amber-100 text-amber-800",
+    emerald: "bg-emerald-100 text-emerald-800",
+    red: "bg-red-100 text-red-700",
+  };
+  return <span className={`inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${tones[tone]}`}>{children}</span>;
+}
+
+export function PageHeader({
+  title,
+  subtitle,
+  back,
+  actions,
+}: {
+  title: ReactNode;
+  subtitle?: ReactNode;
+  back?: { href: string; label: string };
+  actions?: ReactNode;
+}) {
+  return (
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div>
+        {back && (
+          <Link href={back.href} className="mb-1 inline-block text-sm text-stone-500 hover:text-brand">
+            ← {back.label}
+          </Link>
+        )}
+        <h1 className="text-2xl font-semibold text-stone-900">{title}</h1>
+        {subtitle && <p className="mt-1 text-sm text-stone-600">{subtitle}</p>}
+      </div>
+      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
+    </div>
+  );
+}
+
+export function AppShell({
+  user,
+  nav,
+  unreadMessages = 0,
+  messagesHref,
+  newEvaluations = 0,
+  submissionsHref,
+  children,
+}: {
+  user: { firstName: string; lastName: string; role: string };
+  nav: { href: string; label: string }[];
+  unreadMessages?: number;
+  messagesHref?: string;
+  newEvaluations?: number;
+  submissionsHref?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex min-h-full flex-1 flex-col">
+      <header className="bg-brand text-white shadow">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
+          <Link href="/" className="flex items-center gap-2.5">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/forms/pup-logo.png" alt="" className="h-9 w-9" />
+            <span className="leading-tight">
+              <span className="block text-sm font-semibold">OJT Evaluation System</span>
+              <span className="block text-xs text-white/75">PUP Institute of Technology</span>
+            </span>
+          </Link>
+          <nav className="flex flex-wrap gap-1">
+            {nav.map((n) => (
+              <Link key={n.href} href={n.href} className="rounded-md px-3 py-1.5 text-sm text-white/90 hover:bg-white/10">
+                {n.label}
+              </Link>
+            ))}
+          </nav>
+          <div className="ml-auto flex items-center gap-3 text-sm">
+            {submissionsHref && (
+              <Link
+                href={submissionsHref}
+                className="flex items-center gap-1.5 rounded-md bg-white/10 px-2.5 py-1 text-xs font-medium text-white hover:bg-white/20"
+              >
+                <span>Evaluations</span>
+                {newEvaluations > 0 && (
+                  <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[11px] font-bold leading-none text-stone-900">
+                    {newEvaluations}
+                  </span>
+                )}
+              </Link>
+            )}
+            {messagesHref && (
+              <Link
+                href={messagesHref}
+                className="flex items-center gap-1.5 rounded-md bg-white/10 px-2.5 py-1 text-xs font-medium text-white hover:bg-white/20"
+              >
+                <span>Messages</span>
+                {unreadMessages > 0 && (
+                  <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[11px] font-bold leading-none text-stone-900">
+                    {unreadMessages}
+                  </span>
+                )}
+              </Link>
+            )}
+            <Link href="/account" className="text-white/90 hover:underline">
+              {user.firstName} {user.lastName}
+              <span className="ml-1 text-white/60">({user.role === "ADVISER" ? "Adviser" : "Student"})</span>
+            </Link>
+            <form action="/logout" method="post">
+              <button className="rounded-md border border-white/30 px-2.5 py-1 text-xs hover:bg-white/10">Log out</button>
+            </form>
+          </div>
+        </div>
+      </header>
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8">{children}</main>
+    </div>
+  );
+}

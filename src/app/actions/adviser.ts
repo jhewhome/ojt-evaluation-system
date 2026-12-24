@@ -1,0 +1,643 @@
+"use server";
+
+import { randomBytes } from "node:crypto";
+import { revalidatePath } from "next/cache";
+import { db } from "@/lib/db";
+import { hashPassword, newToken, requireAdviser } from "@/lib/auth";
+import { supervisorLink } from "@/lib/data";
+import { findOrCreateHte, parseHteEval, parseStudentInternEval, parseSupervisorEval } from "@/lib/evaluations";
+import { deleteUpload } from "@/lib/storage";
+import { storeSigned } from "@/lib/signed";
+import { parseStudentFile } from "@/lib/student-import";
+import type { FormKey } from "@/lib/forms";
+import type { ActionResult } from "@/components/action-form";
+
+const str = (fd: FormData, key: string) => String(fd.get(key) ?? "").trim();
+const opt = (fd: FormData, key: string) => str(fd, key) || null;
+
+async function ownedSection(sectionId: string) {
+  const user = await requireAdviser();
+  const section = await db.section.findUnique({ where: { id: sectionId } });
+  if (!section || section.ownerId !== user.id) throw new Error("Section not found.");
+  return section;
+}
+
+async function ownedIntern(internId: string) {
+  const user = await requireAdviser();
+  const intern = await db.intern.findUnique({ where: { id: internId }, include: { section: true, user: true } });
+  if (!intern || intern.section.ownerId !== user.id) throw new Error("Student not found.");
+  return intern;
+}
+
+/* ---------- sections ---------- */
+
+function sectionFields(fd: FormData) {
+  return {
+    name: str(fd, "name"),
+    subjectCode: opt(fd, "subjectCode"),
+    program: str(fd, "program"),
+    schoolTerm: str(fd, "schoolTerm"),
+    academicYear: str(fd, "academicYear"),
+    adviserNames: str(fd, "adviserNames"),
+    coordinatorName: opt(fd, "coordinatorName"),
+  };
+}
+
+export async function createSection(fd: FormData): Promise<ActionResult> {
+  const user = await requireAdviser();
+  const data = sectionFields(fd);
+  if (!data.name || !data.program || !data.schoolTerm || !data.academicYear || !data.adviserNames) {
+    return { error: "Fill in all section details." };
+  }
+  const programRecord = await db.program.findUnique({ where: { name: data.program } });
+  const section = await db.section.create({
+    data: { ...data, collegeId: programRecord?.collegeId ?? null, ownerId: user.id },
+  });
+  return { redirectTo: `/adviser/sections/${section.id}` };
+}
+
+export async function updateSection(sectionId: string, fd: FormData): Promise<ActionResult> {
+  await ownedSection(sectionId);
+  const data = sectionFields(fd);
+  if (!data.name || !data.program || !data.schoolTerm || !data.academicYear || !data.adviserNames) {
+    return { error: "Fill in all section details." };
+  }
+  const programRecord = await db.program.findUnique({ where: { name: data.program } });
+  await db.section.update({
+    where: { id: sectionId },
+    data: {
+      ...data,
+      collegeId: programRecord?.collegeId ?? null,
+      archived: fd.get("archived") === "on",
+      allowStudentSelfEncode: fd.get("allowStudentSelfEncode") === "on",
+    },
+  });
+  revalidatePath(`/adviser/sections/${sectionId}`);
+  return { ok: "Section saved." };
+}
+
+export async function deleteSection(sectionId: string): Promise<ActionResult> {
+  await ownedSection(sectionId);
+  await db.section.delete({ where: { id: sectionId } });
+  return { redirectTo: "/adviser" };
+}
+
+/* ---------- students ---------- */
+
+const TEMP_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+function generateTempPassword(length = 8) {
+  const bytes = randomBytes(length);
+  let out = "";
+  for (let i = 0; i < length; i++) {
+    out += TEMP_ALPHABET[bytes[i] % TEMP_ALPHABET.length];
+  }
+  return out;
+}
+
+type NewStudent = { studentNumber: string; lastName: string; firstName: string; middleName: string | null; email: string | null };
+
+async function enrollStudent(sectionId: string, s: NewStudent) {
+  const username = s.studentNumber.toUpperCase();
+  let user = await db.user.findUnique({ where: { username } });
+  let created = false;
+  let tempPassword: string | null = null;
+  if (user && user.role !== "STUDENT") throw new Error(`${username} belongs to an adviser account.`);
+  if (!user) {
+    tempPassword = generateTempPassword();
+    user = await db.user.create({
+      data: {
+        role: "STUDENT",
+        username,
+        email: s.email,
+        firstName: s.firstName,
+        middleName: s.middleName,
+        lastName: s.lastName,
+        passwordHash: await hashPassword(tempPassword),
+        tempPassword,
+        mustChangePassword: true,
+      },
+    });
+    created = true;
+  }
+  const existing = await db.intern.findUnique({ where: { sectionId_userId: { sectionId, userId: user.id } } });
+  if (existing) return { created, enrolled: false, tempPassword };
+  await db.intern.create({ data: { sectionId, userId: user.id, supervisorToken: newToken() } });
+  return { created, enrolled: true, tempPassword };
+}
+
+export async function addStudent(sectionId: string, fd: FormData): Promise<ActionResult> {
+  await ownedSection(sectionId);
+  const s: NewStudent = {
+    studentNumber: str(fd, "studentNumber"),
+    lastName: str(fd, "lastName"),
+    firstName: str(fd, "firstName"),
+    middleName: opt(fd, "middleName"),
+    email: opt(fd, "email"),
+  };
+  if (!s.studentNumber || !s.lastName || !s.firstName) return { error: "Student number, last name, and first name are required." };
+  try {
+    const r = await enrollStudent(sectionId, s);
+    revalidatePath(`/adviser/sections/${sectionId}`);
+    if (!r.enrolled) return { error: "That student is already in this section." };
+    return {
+      ok: r.created
+        ? "Student added. Use Email login details on their page to send the temporary password."
+        : "Existing student account added to this section.",
+    };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+/**
+ * Accepts rows pasted from Excel (tab separated) or CSV:
+ * Student Number, Last Name, First Name, Middle Name, Email
+ */
+export async function bulkAddStudents(sectionId: string, fd: FormData): Promise<ActionResult> {
+  await ownedSection(sectionId);
+  const lines = str(fd, "rows")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (!lines.length) return { error: "Paste at least one row." };
+  let added = 0;
+  let skipped = 0;
+  const problems: string[] = [];
+  for (const [i, line] of lines.entries()) {
+    const cols = (line.includes("\t") ? line.split("\t") : line.split(",")).map((c) => c.trim());
+    const [studentNumber, lastName, firstName, middleName, email] = cols;
+    if (!studentNumber || !lastName || !firstName || /student\s*n/i.test(studentNumber)) {
+      if (i > 0 || !/student\s*n/i.test(studentNumber ?? "")) problems.push(`Row ${i + 1}: missing student number, last name, or first name.`);
+      continue;
+    }
+    try {
+      const r = await enrollStudent(sectionId, { studentNumber, lastName, firstName, middleName: middleName || null, email: email || null });
+      if (r.enrolled) added++;
+      else skipped++;
+    } catch (e) {
+      problems.push(`Row ${i + 1}: ${(e as Error).message}`);
+    }
+  }
+  revalidatePath(`/adviser/sections/${sectionId}`);
+  const summary = `Added ${added} student${added === 1 ? "" : "s"}${skipped ? `, ${skipped} already enrolled` : ""}.`;
+  return problems.length ? { error: `${summary} ${problems.join(" ")}` } : { ok: summary };
+}
+
+/** Imports enrolled students from an Excel (.xlsx), CSV (.csv), or PDF (.pdf) class list. */
+export async function importStudentsFile(sectionId: string, fd: FormData): Promise<ActionResult> {
+  await ownedSection(sectionId);
+  const file = fd.get("file");
+  if (!(file instanceof File) || file.size === 0) return { error: "Choose an Excel (.xlsx), CSV (.csv), or PDF (.pdf) class list." };
+  if (file.size > 10 * 1024 * 1024) return { error: "File is too large (10 MB max)." };
+  try {
+    const students = await parseStudentFile(file);
+    if (!students.length) {
+      return { error: "No students were found in that file. Check that it contains PUP student numbers and names." };
+    }
+    let added = 0;
+    let skipped = 0;
+    const problems: string[] = [];
+    for (const s of students) {
+      try {
+        const r = await enrollStudent(sectionId, s);
+        if (r.enrolled) added++;
+        else skipped++;
+      } catch (e) {
+        problems.push(`${s.studentNumber}: ${(e as Error).message}`);
+      }
+    }
+    revalidatePath(`/adviser/sections/${sectionId}`);
+    const summary = `Imported ${added} student${added === 1 ? "" : "s"}${skipped ? `, ${skipped} already enrolled` : ""}.`;
+    return problems.length ? { error: `${summary} ${problems.join(" ")}` } : { ok: summary };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+export async function updateIntern(internId: string, fd: FormData): Promise<ActionResult> {
+  const intern = await ownedIntern(internId);
+  const hteName = str(fd, "hteName");
+  const hteId = hteName ? await findOrCreateHte(hteName) : null;
+  if (hteId) {
+    const address = opt(fd, "hteAddress");
+    const nature = opt(fd, "hteNature");
+    await db.hte.update({
+      where: { id: hteId },
+      data: { ...(address ? { address } : {}), ...(nature ? { natureOfBusiness: nature } : {}) },
+    });
+  }
+  await db.$transaction([
+    db.user.update({
+      where: { id: intern.userId },
+      data: {
+        lastName: str(fd, "lastName") || intern.user.lastName,
+        firstName: str(fd, "firstName") || intern.user.firstName,
+        middleName: opt(fd, "middleName"),
+        email: opt(fd, "email"),
+      },
+    }),
+    db.intern.update({
+      where: { id: internId },
+      data: {
+        hteId,
+        jobDescription: opt(fd, "jobDescription"),
+        supervisorName: opt(fd, "supervisorName"),
+        supervisorPosition: opt(fd, "supervisorPosition"),
+        supervisorEmail: opt(fd, "supervisorEmail"),
+        status: ["ONGOING", "COMPLETED", "DROPPED"].includes(str(fd, "status")) ? str(fd, "status") : intern.status,
+        portfolioSubmitted: fd.get("portfolioSubmitted") === "on",
+      },
+    }),
+  ]);
+  revalidatePath(`/adviser/interns/${internId}`);
+  return { ok: "Saved." };
+}
+
+export async function setPortfolio(internId: string, submitted: boolean): Promise<ActionResult> {
+  await ownedIntern(internId);
+  await db.intern.update({ where: { id: internId }, data: { portfolioSubmitted: submitted } });
+  revalidatePath("/adviser", "layout");
+}
+
+export async function saveSectionGrades(sectionId: string, fd: FormData): Promise<ActionResult> {
+  await ownedSection(sectionId);
+  const csW = Number(str(fd, "classStandingWeight") || "30");
+  const pfW = Number(str(fd, "portfolioWeight") || "30");
+  const supW = Number(str(fd, "supervisorWeight") || "40");
+  for (const [label, w] of [
+    ["Class Standing %", csW],
+    ["Portfolio %", pfW],
+    ["Training Supervisor %", supW],
+  ] as const) {
+    if (!Number.isFinite(w) || w < 0 || w > 100) {
+      return { error: `${label} must be between 0 and 100.` };
+    }
+  }
+  if (Math.abs(csW + pfW + supW - 100) > 0.01) {
+    return { error: `The three grade percentages must add up to 100% (currently ${(csW + pfW + supW).toFixed(1)}%).` };
+  }
+
+  const interns = await db.intern.findMany({ where: { sectionId }, select: { id: true } });
+  const internUpdates = [];
+  for (const intern of interns) {
+    const rawCs = str(fd, `cs_${intern.id}`);
+    const rawPf = str(fd, `pf_${intern.id}`);
+    const rawSup = str(fd, `sup_${intern.id}`);
+    const cs = rawCs === "" ? null : Number(rawCs);
+    const pf = rawPf === "" ? null : Number(rawPf);
+    const sup = rawSup === "" ? null : Number(rawSup);
+    if (cs !== null && (!Number.isFinite(cs) || cs < 0 || cs > csW)) {
+      return { error: `Class Standing points must be between 0 and ${csW}.` };
+    }
+    if (pf !== null && (!Number.isFinite(pf) || pf < 0 || pf > pfW)) {
+      return { error: `Portfolio points must be between 0 and ${pfW}.` };
+    }
+    if (sup !== null && (!Number.isFinite(sup) || sup < 0 || sup > supW)) {
+      return { error: `Training Supervisor points must be between 0 and ${supW}.` };
+    }
+    internUpdates.push(
+      db.intern.update({
+        where: { id: intern.id },
+        data: { classStandingGrade: cs, portfolioGrade: pf, supervisorGrade: sup },
+      }),
+    );
+  }
+  await db.$transaction([
+    db.section.update({
+      where: { id: sectionId },
+      data: { classStandingWeight: csW, portfolioWeight: pfW, supervisorWeight: supW },
+    }),
+    ...internUpdates,
+  ]);
+  revalidatePath(`/adviser/sections/${sectionId}/grades`);
+  revalidatePath(`/adviser/sections/${sectionId}`);
+  return { ok: "Grades and weights saved." };
+}
+
+export async function sendMessageToStudent(internId: string, fd: FormData): Promise<ActionResult> {
+  const intern = await ownedIntern(internId);
+  const body = str(fd, "body");
+  if (!body) return { error: "Type a message first." };
+  if (body.length > 1000) return { error: "Message is too long (max 1000 characters)." };
+  await db.internMessage.create({ data: { internId: intern.id, fromRole: "ADVISER", body } });
+  revalidatePath(`/adviser/interns/${intern.id}`);
+  revalidatePath(`/adviser/sections/${intern.sectionId}`);
+  return { ok: "Message sent." };
+}
+
+export async function sendSupervisorLinkToStudent(internId: string): Promise<ActionResult> {
+  const intern = await ownedIntern(internId);
+  const link = supervisorLink(intern);
+  const body = `Hi ${intern.user.firstName}, you may now send this evaluation link to your Training Supervisor so they can accomplish your Evaluation Instrument for Student-Intern (no login required):\n\n${link}\n\nOnce submitted, download and print the PDF, have it signed, and upload the signed copy here.`;
+  await db.$transaction([
+    db.internMessage.create({ data: { internId: intern.id, fromRole: "ADVISER", body } }),
+    db.intern.update({ where: { id: intern.id }, data: { linkSentAt: new Date() } }),
+  ]);
+  revalidatePath(`/adviser/interns/${intern.id}`);
+  revalidatePath("/student");
+  return { ok: "Supervisor evaluation link sent to the student via Messages." };
+}
+
+export async function markLinkSent(internId: string): Promise<ActionResult> {
+  await ownedIntern(internId);
+  await db.intern.update({ where: { id: internId }, data: { linkSentAt: new Date() } });
+  revalidatePath(`/adviser/interns/${internId}`);
+}
+
+export async function regenerateLink(internId: string): Promise<ActionResult> {
+  await ownedIntern(internId);
+  await db.intern.update({ where: { id: internId }, data: { supervisorToken: newToken(), linkSentAt: null } });
+  revalidatePath(`/adviser/interns/${internId}`);
+  return { ok: "A new link was created. The old link no longer works." };
+}
+
+export async function setSupervisorEditable(internId: string, editable: boolean): Promise<ActionResult> {
+  await ownedIntern(internId);
+  await db.intern.update({ where: { id: internId }, data: { supervisorEditable: editable } });
+  revalidatePath(`/adviser/interns/${internId}`);
+  return { ok: editable ? "The supervisor can edit their evaluation again using the same link." : "Supervisor link locked." };
+}
+
+export async function clearEvaluation(internId: string, form: FormKey): Promise<ActionResult> {
+  await ownedIntern(internId);
+  if (form === "STUDENT_INTERN") {
+    await db.studentInternEvaluation.deleteMany({ where: { internId } });
+    await db.intern.update({ where: { id: internId }, data: { supervisorEditable: true } });
+  } else if (form === "TRAINING_SUPERVISOR") {
+    await db.supervisorEvaluation.deleteMany({ where: { internId } });
+  } else {
+    await db.hteEvaluation.deleteMany({ where: { internId } });
+  }
+  revalidatePath(`/adviser/interns/${internId}`);
+  return { ok: "Evaluation cleared." };
+}
+
+export async function adviserSaveStudentInternEval(internId: string, fd: FormData): Promise<ActionResult> {
+  const intern = await ownedIntern(internId);
+  try {
+    const parsed = parseStudentInternEval(fd);
+    if ("error" in parsed) return { error: parsed.error };
+    const p = parsed.data;
+    const data = {
+      ratings: JSON.stringify(p.ratings),
+      technicalSkills: JSON.stringify(p.technicalSkills),
+      jobDescription: p.jobDescription || null,
+      recommendation: p.recommendation || null,
+      evaluatorName: p.evaluatorName,
+      evaluatorPosition: p.evaluatorPosition,
+      evaluatorEmail: p.evaluatorEmail,
+      evaluationDate: p.evaluationDate,
+    };
+    await db.$transaction([
+      db.studentInternEvaluation.upsert({ where: { internId }, create: { internId, ...data }, update: data }),
+      db.intern.update({
+        where: { id: internId },
+        data: {
+          supervisorEditable: false,
+          supervisorName: data.evaluatorName || intern.supervisorName,
+          supervisorPosition: data.evaluatorPosition || intern.supervisorPosition,
+          supervisorEmail: data.evaluatorEmail || intern.supervisorEmail,
+        },
+      }),
+    ]);
+    revalidatePath(`/adviser/interns/${internId}`);
+    revalidatePath(`/adviser/sections/${intern.sectionId}`);
+    return { redirectTo: `/adviser/interns/${internId}` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+export async function adviserSaveSupervisorEval(internId: string, fd: FormData): Promise<ActionResult> {
+  const intern = await ownedIntern(internId);
+  try {
+    const parsed = parseSupervisorEval(fd);
+    if ("error" in parsed) return { error: parsed.error };
+    const p = parsed.data;
+    const data = {
+      ratings: JSON.stringify(p.ratings),
+      remarks: JSON.stringify(p.remarks),
+      comments: p.comments || null,
+      evaluationDate: p.evaluationDate,
+    };
+    await db.supervisorEvaluation.upsert({ where: { internId }, create: { internId, ...data }, update: data });
+    revalidatePath(`/adviser/interns/${internId}`);
+    revalidatePath(`/adviser/sections/${intern.sectionId}`);
+    return { redirectTo: `/adviser/interns/${internId}` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+export async function adviserSaveHteEval(internId: string, fd: FormData): Promise<ActionResult> {
+  const intern = await ownedIntern(internId);
+  try {
+    const parsed = parseHteEval(fd);
+    if ("error" in parsed) return { error: parsed.error };
+    const p = parsed.data;
+    const data = {
+      ratings: JSON.stringify(p.ratings),
+      remarks: JSON.stringify(p.remarks),
+      strengths: p.strengths || null,
+      improvements: p.improvements || null,
+      recommendations: p.recommendations || null,
+    };
+    await db.hteEvaluation.upsert({ where: { internId }, create: { internId, ...data }, update: data });
+    const hteName = str(fd, "hteName");
+    const hteAddress = opt(fd, "hteAddress");
+    const hteNature = opt(fd, "hteNatureOfBusiness");
+    if (hteName) {
+      const hteId = await findOrCreateHte(hteName);
+      if (hteId) {
+        await db.intern.update({ where: { id: internId }, data: { hteId } });
+        if (hteAddress !== null || hteNature !== null) {
+          await db.hte.update({
+            where: { id: hteId },
+            data: {
+              ...(hteAddress !== null ? { address: hteAddress } : {}),
+              ...(hteNature !== null ? { natureOfBusiness: hteNature } : {}),
+            },
+          });
+        }
+      }
+    }
+    revalidatePath(`/adviser/interns/${internId}`);
+    revalidatePath(`/adviser/sections/${intern.sectionId}`);
+    revalidatePath("/adviser/htes");
+    return { redirectTo: `/adviser/interns/${internId}` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+export async function resetStudentPassword(internId: string): Promise<ActionResult> {
+  const intern = await ownedIntern(internId);
+  const tempPassword = generateTempPassword();
+  await db.user.update({
+    where: { id: intern.userId },
+    data: { passwordHash: await hashPassword(tempPassword), tempPassword, mustChangePassword: true },
+  });
+  revalidatePath(`/adviser/interns/${intern.id}`);
+  return { ok: "Password reset. Use Email login details on their page to send the new temporary password." };
+}
+
+export async function removeIntern(internId: string): Promise<ActionResult> {
+  const intern = await ownedIntern(internId);
+  await db.intern.delete({ where: { id: internId } });
+  return { redirectTo: `/adviser/sections/${intern.sectionId}` };
+}
+
+/* ---------- signed copies ---------- */
+
+export async function adviserUploadSigned(internId: string, form: FormKey, fd: FormData): Promise<ActionResult> {
+  await ownedIntern(internId);
+  return storeSigned(internId, form, fd);
+}
+
+export async function adviserDeleteSigned(uploadId: string): Promise<ActionResult> {
+  const user = await requireAdviser();
+  const upload = await db.signedUpload.findUnique({ where: { id: uploadId }, include: { intern: { include: { section: true } } } });
+  if (!upload || upload.intern.section.ownerId !== user.id) return { error: "File not found." };
+  await db.signedUpload.delete({ where: { id: uploadId } });
+  await deleteUpload(upload.storedName);
+  revalidatePath(`/adviser/interns/${upload.internId}`);
+  return { ok: "Signed copy removed." };
+}
+
+/* ---------- HTE directory ---------- */
+
+/** Adds one HTE by hand. Names that match an existing HTE (ignoring case and spacing) are not duplicated. */
+export async function createHte(fd: FormData): Promise<ActionResult> {
+  await requireAdviser();
+  const name = str(fd, "name").replace(/\s+/g, " ");
+  if (!name) return { error: "The HTE name is required." };
+  const existing = await findOrCreateHte(name);
+  if (!existing) return { error: "The HTE name is required." };
+  const hte = await db.hte.findUnique({ where: { id: existing } });
+  if (hte && (opt(fd, "address") || opt(fd, "natureOfBusiness"))) {
+    await db.hte.update({
+      where: { id: existing },
+      data: { address: hte.address ?? opt(fd, "address"), natureOfBusiness: hte.natureOfBusiness ?? opt(fd, "natureOfBusiness") },
+    });
+  }
+  revalidatePath("/adviser/htes");
+  return { ok: `Saved "${hte?.name ?? name}" to the HTE directory.` };
+}
+
+/**
+ * Imports HTEs from an Excel (.xlsx) or CSV (.csv) list.
+ * The first column is the HTE name. Optional "Address" and "Nature of business" columns are read when the header row names them.
+ */
+export async function importHtes(fd: FormData): Promise<ActionResult> {
+  await requireAdviser();
+  const file = fd.get("file");
+  if (!(file instanceof File) || file.size === 0) return { error: "Choose an Excel (.xlsx) or CSV (.csv) file." };
+  if (file.size > 5 * 1024 * 1024) return { error: "File is too large (5 MB max)." };
+
+  type Row = { name: string; address: string | null; natureOfBusiness: string | null };
+  let rows: string[][] = [];
+  const isXlsx = file.name.toLowerCase().endsWith(".xlsx");
+  if (isXlsx) {
+    const ExcelJS = (await import("exceljs")).default;
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(Buffer.from(await file.arrayBuffer()) as unknown as Parameters<typeof wb.xlsx.load>[0]);
+    const ws = wb.worksheets[0];
+    ws?.eachRow((row) => {
+      const cells: string[] = [];
+      for (let c = 1; c <= Math.max(3, row.cellCount); c++) {
+        const v = row.getCell(c).value;
+        cells.push(v == null ? "" : typeof v === "object" && "text" in v ? String(v.text) : String(v));
+      }
+      rows.push(cells.map((s) => s.trim()));
+    });
+  } else {
+    const text = await file.text();
+    rows = text
+      .split(/\r?\n/)
+      .filter((l) => l.trim())
+      .map((l) => {
+        const out: string[] = [];
+        let cur = "";
+        let quoted = false;
+        for (const ch of l) {
+          if (ch === '"') quoted = !quoted;
+          else if (ch === "," && !quoted) {
+            out.push(cur.trim());
+            cur = "";
+          } else cur += ch;
+        }
+        out.push(cur.trim());
+        return out;
+      });
+  }
+
+  // Detect a header row that names the optional columns
+  let nameCol = 0;
+  let addressCol = -1;
+  let natureCol = -1;
+  let start = 0;
+  const header = rows[0]?.map((c) => c.toLowerCase()) ?? [];
+  if (header.some((h) => /hte|name|company|establishment/.test(h))) {
+    start = 1;
+    nameCol = Math.max(0, header.findIndex((h) => /hte|name|company|establishment/.test(h)));
+    addressCol = header.findIndex((h) => h.includes("address"));
+    natureCol = header.findIndex((h) => h.includes("nature") || h.includes("business"));
+  }
+
+  const parsed: Row[] = [];
+  for (const r of rows.slice(start)) {
+    const name = (r[nameCol] ?? "").replace(/\s+/g, " ").trim();
+    if (!name) continue;
+    parsed.push({
+      name,
+      address: addressCol >= 0 ? (r[addressCol] ?? "").trim() || null : null,
+      natureOfBusiness: natureCol >= 0 ? (r[natureCol] ?? "").trim() || null : null,
+    });
+  }
+  if (!parsed.length) return { error: "No HTE names were found. Put the HTE name in the first column." };
+
+  let added = 0;
+  let existed = 0;
+  for (const p of parsed) {
+    const before = await db.hte.count();
+    const id = await findOrCreateHte(p.name);
+    if (!id) continue;
+    if ((await db.hte.count()) > before) added++;
+    else existed++;
+    if (p.address || p.natureOfBusiness) {
+      const hte = await db.hte.findUnique({ where: { id } });
+      if (hte && (!hte.address || !hte.natureOfBusiness)) {
+        await db.hte.update({
+          where: { id },
+          data: { address: hte.address ?? p.address, natureOfBusiness: hte.natureOfBusiness ?? p.natureOfBusiness },
+        });
+      }
+    }
+  }
+  revalidatePath("/adviser/htes");
+  return { ok: `Imported ${parsed.length} row(s): ${added} new HTE(s) added, ${existed} already in the directory.` };
+}
+
+export async function updateHte(hteId: string, fd: FormData): Promise<ActionResult> {
+  await requireAdviser();
+  const name = str(fd, "name").replace(/\s+/g, " ");
+  if (!name) return { error: "The HTE name is required." };
+  const clash = await db.hte.findFirst({ where: { name, NOT: { id: hteId } } });
+  if (clash) return { error: "Another HTE already uses that name. Use “Merge into” instead." };
+  await db.hte.update({ where: { id: hteId }, data: { name, address: opt(fd, "address"), natureOfBusiness: opt(fd, "natureOfBusiness") } });
+  revalidatePath("/adviser/htes");
+  return { ok: "Saved." };
+}
+
+export async function mergeHte(sourceId: string, fd: FormData): Promise<ActionResult> {
+  await requireAdviser();
+  const targetId = str(fd, "targetId");
+  if (!targetId || targetId === sourceId) return { error: "Choose a different HTE to merge into." };
+  await db.$transaction([
+    db.intern.updateMany({ where: { hteId: sourceId }, data: { hteId: targetId } }),
+    db.hte.delete({ where: { id: sourceId } }),
+  ]);
+  revalidatePath("/adviser/htes");
+  return { ok: "Merged." };
+}

@@ -1,0 +1,182 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                 String    @id @default(cuid())
+  role               String // ADVISER | STUDENT
+  isAdmin            Boolean   @default(false)
+  username           String    @unique // adviser: email, student: student number
+  email              String?
+  firstName          String
+  middleName         String?
+  lastName           String
+  passwordHash       String
+  tempPassword       String? // cleared automatically once the user changes their password
+  mustChangePassword Boolean   @default(false)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  sections           Section[]
+  internships        Intern[]
+}
+
+model College {
+  id        String    @id @default(cuid())
+  name      String    @unique // e.g. Institute of Technology
+  shortName String // e.g. ITECH
+  programs  Program[]
+  sections  Section[]
+  createdAt DateTime  @default(now())
+}
+
+model Program {
+  id        String   @id @default(cuid())
+  name      String   @unique // e.g. Diploma in Computer Engineering Technology
+  shortName String? // e.g. DCPET
+  collegeId String
+  college   College  @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+}
+
+model Section {
+  id                     String   @id @default(cuid())
+  name                   String // e.g. DCPET 3-1
+  subjectCode            String? // e.g. COMP 023
+  program                String // e.g. Diploma in Computer Engineering Technology
+  collegeId              String?
+  college                College? @relation(fields: [collegeId], references: [id], onDelete: SetNull)
+  schoolTerm             String // e.g. 2nd Semester, Summer
+  academicYear           String // e.g. 2025-2026
+  adviserNames           String // printed on the tabulation header, e.g. JEROME DE GUZMAN / JOMAR RUIZ
+  coordinatorName        String?
+  archived               Boolean  @default(false)
+  allowStudentSelfEncode Boolean  @default(false)
+  classStandingWeight    Float    @default(30)
+  portfolioWeight        Float    @default(30)
+  supervisorWeight       Float    @default(40)
+  ownerId                String
+  owner                  User     @relation(fields: [ownerId], references: [id])
+  interns                Intern[]
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+}
+
+model Hte {
+  id               String   @id @default(cuid())
+  name             String   @unique
+  address          String?
+  natureOfBusiness String?
+  interns          Intern[]
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+model Intern {
+  id                 String   @id @default(cuid())
+  sectionId          String
+  section            Section  @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  userId             String
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  hteId              String?
+  hte                Hte?     @relation(fields: [hteId], references: [id])
+  jobDescription     String?
+  supervisorName     String?
+  supervisorPosition String?
+  supervisorEmail    String?
+  supervisorToken    String   @unique
+  supervisorEditable Boolean  @default(true)
+  linkSentAt         DateTime?
+  adviserSeenAt      DateTime? // last time the adviser opened this student's page (used for "new evaluation" badges)
+  status             String   @default("ONGOING") // ONGOING | COMPLETED | DROPPED
+  portfolioSubmitted Boolean  @default(false)
+  classStandingGrade Float?
+  portfolioGrade     Float?
+  supervisorGrade    Float?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  studentInternEval StudentInternEvaluation?
+  supervisorEval    SupervisorEvaluation?
+  hteEval           HteEvaluation?
+  uploads           SignedUpload[]
+  messages          InternMessage[]
+
+  @@unique([sectionId, userId])
+}
+
+// Lightweight private messages between a student and their adviser, scoped to one internship.
+model InternMessage {
+  id        String    @id @default(cuid())
+  internId  String
+  intern    Intern    @relation(fields: [internId], references: [id], onDelete: Cascade)
+  fromRole  String // STUDENT | ADVISER
+  body      String
+  readAt    DateTime? // set when the other side opens the thread
+  createdAt DateTime  @default(now())
+
+  @@index([internId])
+}
+
+// Filled by the HTE training supervisor through the emailed link.
+model StudentInternEvaluation {
+  id                String   @id @default(cuid())
+  internId          String   @unique
+  intern            Intern   @relation(fields: [internId], references: [id], onDelete: Cascade)
+  ratings           String // JSON number[11], percentage points (e.g. 8 = 8%)
+  technicalSkills   String // JSON string[]
+  jobDescription    String?
+  recommendation    String?
+  evaluatorName     String
+  evaluatorPosition String
+  evaluatorEmail    String
+  evaluationDate    DateTime
+  signature         String? // PNG data URL
+  submittedAt       DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+// Filled by the student about their training supervisor.
+model SupervisorEvaluation {
+  id             String    @id @default(cuid())
+  internId       String    @unique
+  intern         Intern    @relation(fields: [internId], references: [id], onDelete: Cascade)
+  ratings        String // JSON number[27], 1-5
+  remarks        String // JSON string[27]
+  comments       String?
+  evaluationDate DateTime?
+  submittedAt    DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+}
+
+// Filled by the student about the host training establishment.
+model HteEvaluation {
+  id              String   @id @default(cuid())
+  internId        String   @unique
+  intern          Intern   @relation(fields: [internId], references: [id], onDelete: Cascade)
+  ratings         String // JSON number[9], 1-5
+  remarks         String // JSON string[9]
+  strengths       String?
+  improvements    String?
+  recommendations String?
+  submittedAt     DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+model SignedUpload {
+  id         String   @id @default(cuid())
+  internId   String
+  intern     Intern   @relation(fields: [internId], references: [id], onDelete: Cascade)
+  form       String // STUDENT_INTERN | TRAINING_SUPERVISOR | HTE
+  fileName   String
+  storedName String
+  mimeType   String
+  size       Int
+  uploadedAt DateTime @default(now())
+
+  @@unique([internId, form])
+}

@@ -1,0 +1,203 @@
+import Link from "next/link";
+import { db } from "@/lib/db";
+import { requireStudent } from "@/lib/auth";
+import { formStatus, internInclude } from "@/lib/data";
+import { FORM_LABELS, SLUG_OF, type FormKey } from "@/lib/forms";
+import { sendMessageToAdviser, studentUploadSigned, updateMyInternship } from "@/app/actions/student";
+import { ActionForm } from "@/components/action-form";
+import { InternshipFields } from "@/components/internship-fields";
+import { MessageThread } from "@/components/message-thread";
+import { SignedUploadForm } from "@/components/signed-upload";
+import { PageHeader, Pill, StatusBadge } from "@/components/ui";
+
+const FORMS: FormKey[] = ["STUDENT_INTERN", "TRAINING_SUPERVISOR", "HTE"];
+
+const WHO_FILLS: Record<FormKey, string> = {
+  STUDENT_INTERN: "Filled out by your training supervisor through the link your adviser emails them.",
+  TRAINING_SUPERVISOR: "You fill this out about your training supervisor.",
+  HTE: "You fill this out about your host training establishment.",
+};
+
+export default async function StudentHome({ searchParams }: PageProps<"/student">) {
+  const user = await requireStudent();
+  const { saved } = await searchParams;
+  const interns = await db.intern.findMany({
+    where: { userId: user.id },
+    include: { ...internInclude, messages: { orderBy: { createdAt: "asc" } } },
+    orderBy: { createdAt: "desc" },
+  });
+  const unreadInternIds = interns
+    .filter((i) => i.messages.some((m) => m.fromRole === "ADVISER" && !m.readAt))
+    .map((i) => i.id);
+  if (unreadInternIds.length) {
+    await db.internMessage.updateMany({
+      where: { internId: { in: unreadInternIds }, fromRole: "ADVISER", readAt: null },
+      data: { readAt: new Date() },
+    });
+  }
+  const hteNames = (await db.hte.findMany({ select: { name: true }, orderBy: { name: "asc" } })).map((h) => h.name);
+
+  return (
+    <>
+      <PageHeader
+        title={`Hi, ${user.firstName}!`}
+        subtitle={`Student No. ${user.username} · Fill out your evaluations, download the PDFs to print, and upload the signed copies.`}
+      />
+
+      {user.mustChangePassword && (
+        <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          You are still using a temporary password.{" "}
+          <Link href="/account" className="font-medium underline">
+            Change your password
+          </Link>
+          .
+        </div>
+      )}
+      {saved && (
+        <div className="mb-6 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+          Evaluation saved. You can now download the PDF and print it.
+        </div>
+      )}
+      {interns.length === 0 && (
+        <div className="card text-sm text-stone-600">You are not enrolled in an OJT section yet. Ask your internship adviser to add you.</div>
+      )}
+
+      {interns.map((intern) => {
+        const needsDetails = !intern.hte || !intern.supervisorName || !intern.supervisorEmail;
+        return (
+          <section key={intern.id} className="mb-10">
+            <h2 className="mb-3 text-lg font-semibold">
+              {intern.section.name} · {intern.section.schoolTerm}, AY {intern.section.academicYear}
+            </h2>
+
+            <div className="grid gap-6 lg:grid-cols-5">
+              <div className="space-y-4 lg:col-span-3">
+                {FORMS.map((form) => {
+                  const status = formStatus(intern, form);
+                  const upload = intern.uploads.find((u) => u.form === form);
+                  const pdf = `/api/pdf/${intern.id}/${SLUG_OF[form]}`;
+                  const canEdit = (form !== "STUDENT_INTERN" || intern.section.allowStudentSelfEncode) && status !== "SIGNED";
+                  return (
+                    <div key={form} className="card">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <h3 className="font-semibold">{FORM_LABELS[form]}</h3>
+                          <p className="text-sm text-stone-600">{WHO_FILLS[form]}</p>
+                        </div>
+                        <StatusBadge status={status} />
+                      </div>
+
+                      <div className="mt-4 flex flex-wrap items-center gap-2">
+                        {canEdit && (
+                          <Link href={`/student/${intern.id}/${SLUG_OF[form]}`} className="btn-primary btn-sm">
+                            {status === "NOT_STARTED"
+                              ? form === "STUDENT_INTERN"
+                                ? "Encode from signed copy"
+                                : "Fill out form"
+                              : "Edit answers"}
+                          </Link>
+                        )}
+                        {status !== "NOT_STARTED" && (
+                          <>
+                            <a href={pdf} target="_blank" className="btn-secondary btn-sm">
+                              View PDF
+                            </a>
+                            <a href={`${pdf}?download=1`} className="btn-secondary btn-sm">
+                              Download PDF to print
+                            </a>
+                          </>
+                        )}
+                        {form === "STUDENT_INTERN" && !intern.section.allowStudentSelfEncode && status === "NOT_STARTED" && (
+                          <span className="text-sm text-stone-500">Waiting for your training supervisor to submit.</span>
+                        )}
+                      </div>
+
+                      {status !== "NOT_STARTED" && (
+                        <div className="mt-4 rounded-lg bg-stone-50 p-3 text-sm">
+                          {upload ? (
+                            <p>
+                              Signed copy uploaded:{" "}
+                              <a href={`/api/uploads/${upload.id}`} target="_blank" className="link">
+                                {upload.fileName}
+                              </a>
+                            </p>
+                          ) : (
+                            <p className="mb-2 text-stone-600">
+                              After it is signed, scan or photograph the signed pages and upload them here (PDF, JPG, or PNG, up to 10 MB).
+                            </p>
+                          )}
+                          <div className={upload ? "mt-2" : ""}>
+                            <SignedUploadForm
+                              action={studentUploadSigned.bind(null, intern.id, form)}
+                              replace={!!upload}
+                              form={form}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="space-y-4 lg:col-span-2">
+                <div className="card">
+                  <div className="mb-3 flex items-center justify-between gap-2">
+                    <h3 className="font-semibold">My internship details</h3>
+                    {needsDetails && <Pill tone="amber">Please complete</Pill>}
+                  </div>
+                  <p className="mb-4 text-sm text-stone-600">
+                    Your adviser uses your supervisor’s email to send them the evaluation link. These details are also printed on your forms.
+                  </p>
+                  <ActionForm action={updateMyInternship.bind(null, intern.id)} className="space-y-3">
+                    <InternshipFields
+                      hteNames={hteNames}
+                      values={{
+                        hteName: intern.hte?.name,
+                        hteAddress: intern.hte?.address,
+                        hteNature: intern.hte?.natureOfBusiness,
+                        jobDescription: intern.jobDescription,
+                        supervisorName: intern.supervisorName,
+                        supervisorPosition: intern.supervisorPosition,
+                        supervisorEmail: intern.supervisorEmail,
+                      }}
+                    />
+                    <button className="btn-primary">Save details</button>
+                  </ActionForm>
+                </div>
+                <div className="card text-sm">
+                  <h3 className="mb-2 font-semibold">Checklist</h3>
+                  <ul className="space-y-1.5">
+                    {FORMS.map((f) => (
+                      <li key={f} className="flex items-center gap-2">
+                        <span className={formStatus(intern, f) === "SIGNED" ? "text-emerald-600" : "text-stone-300"}>●</span>
+                        Signed {FORM_LABELS[f].split(" (")[0].replace("Evaluation of ", "")} evaluation uploaded
+                      </li>
+                    ))}
+                    <li className="flex items-center gap-2">
+                      <span className={intern.portfolioSubmitted ? "text-emerald-600" : "text-stone-300"}>●</span>
+                      Portfolio received by adviser
+                    </li>
+                  </ul>
+                </div>
+                <div className="card">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <h3 className="font-semibold">Messages to your adviser</h3>
+                    {intern.messages.some((m) => m.fromRole === "ADVISER" && !m.readAt) && <Pill tone="amber">New reply</Pill>}
+                  </div>
+                  <MessageThread
+                    messages={intern.messages}
+                    viewerRole="STUDENT"
+                    send={sendMessageToAdviser.bind(null, intern.id)}
+                    placeholder="Write a note to your adviser (e.g. name correction, supervisor link, signed copy)…"
+                    emptyText="No messages yet. Use this to message your adviser about your OJT evaluations."
+                  />
+                </div>
+              </div>
+            </div>
+          </section>
+        );
+      })}
+    </>
+  );
+}

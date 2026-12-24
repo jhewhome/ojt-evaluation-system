@@ -1,0 +1,158 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { db } from "@/lib/db";
+import { requireStudent } from "@/lib/auth";
+import { findOrCreateHte, parseHteEval, parseStudentInternEval, parseSupervisorEval } from "@/lib/evaluations";
+import { storeSigned } from "@/lib/signed";
+import type { FormKey } from "@/lib/forms";
+import type { ActionResult } from "@/components/action-form";
+
+const str = (fd: FormData, key: string) => String(fd.get(key) ?? "").trim();
+const opt = (fd: FormData, key: string) => str(fd, key) || null;
+
+async function myIntern(internId: string) {
+  const user = await requireStudent();
+  const intern = await db.intern.findUnique({ where: { id: internId }, include: { uploads: true, section: true } });
+  if (!intern || intern.userId !== user.id) throw new Error("Internship not found.");
+  return intern;
+}
+
+const isSigned = (intern: { uploads: { form: string }[] }, form: FormKey) => intern.uploads.some((u) => u.form === form);
+
+export async function updateMyInternship(internId: string, fd: FormData): Promise<ActionResult> {
+  const intern = await myIntern(internId);
+  const hteName = str(fd, "hteName");
+  if (!hteName) return { error: "Enter the name of your Host Training Establishment." };
+  const hteId = await findOrCreateHte(hteName);
+  if (hteId) {
+    const address = opt(fd, "hteAddress");
+    const nature = opt(fd, "hteNature");
+    await db.hte.update({
+      where: { id: hteId },
+      data: { ...(address ? { address } : {}), ...(nature ? { natureOfBusiness: nature } : {}) },
+    });
+  }
+  await db.intern.update({
+    where: { id: intern.id },
+    data: {
+      hteId,
+      jobDescription: opt(fd, "jobDescription"),
+      supervisorName: opt(fd, "supervisorName"),
+      supervisorPosition: opt(fd, "supervisorPosition"),
+      supervisorEmail: opt(fd, "supervisorEmail"),
+    },
+  });
+  revalidatePath("/student");
+  return { ok: "Internship details saved." };
+}
+
+export async function submitStudentInternEvalByStudent(internId: string, fd: FormData): Promise<ActionResult> {
+  const intern = await myIntern(internId);
+  if (!intern.section.allowStudentSelfEncode) {
+    return { error: "Only your training supervisor can fill out this evaluation." };
+  }
+  if (isSigned(intern, "STUDENT_INTERN")) {
+    return { error: "This evaluation already has a signed copy and can no longer be edited." };
+  }
+  const parsed = parseStudentInternEval(fd);
+  if ("error" in parsed) return { error: parsed.error };
+  const p = parsed.data;
+  const data = {
+    ratings: JSON.stringify(p.ratings),
+    technicalSkills: JSON.stringify(p.technicalSkills),
+    jobDescription: p.jobDescription || null,
+    recommendation: p.recommendation || null,
+    evaluatorName: p.evaluatorName,
+    evaluatorPosition: p.evaluatorPosition,
+    evaluatorEmail: p.evaluatorEmail,
+    evaluationDate: p.evaluationDate,
+  };
+  await db.$transaction([
+    db.studentInternEvaluation.upsert({ where: { internId }, create: { internId, ...data }, update: data }),
+    db.intern.update({
+      where: { id: internId },
+      data: {
+        supervisorEditable: false,
+        supervisorName: p.evaluatorName || intern.supervisorName,
+        supervisorPosition: p.evaluatorPosition || intern.supervisorPosition,
+        supervisorEmail: p.evaluatorEmail || intern.supervisorEmail,
+      },
+    }),
+  ]);
+  revalidatePath("/student");
+  return { redirectTo: "/student?saved=student-intern" };
+}
+
+export async function submitSupervisorEval(internId: string, fd: FormData): Promise<ActionResult> {
+  const intern = await myIntern(internId);
+  if (isSigned(intern, "TRAINING_SUPERVISOR")) return { error: "This evaluation already has a signed copy and can no longer be edited." };
+  const parsed = parseSupervisorEval(fd);
+  if ("error" in parsed) return { error: parsed.error };
+  const data = {
+    ratings: JSON.stringify(parsed.data.ratings),
+    remarks: JSON.stringify(parsed.data.remarks),
+    comments: parsed.data.comments || null,
+    evaluationDate: parsed.data.evaluationDate,
+  };
+  await db.supervisorEvaluation.upsert({ where: { internId }, create: { internId, ...data }, update: data });
+  revalidatePath("/student");
+  return { redirectTo: "/student?saved=training-supervisor" };
+}
+
+export async function submitHteEval(internId: string, fd: FormData): Promise<ActionResult> {
+  const intern = await myIntern(internId);
+  if (isSigned(intern, "HTE")) return { error: "This evaluation already has a signed copy and can no longer be edited." };
+  const parsed = parseHteEval(fd);
+  if ("error" in parsed) return { error: parsed.error };
+  const data = {
+    ratings: JSON.stringify(parsed.data.ratings),
+    remarks: JSON.stringify(parsed.data.remarks),
+    strengths: parsed.data.strengths || null,
+    improvements: parsed.data.improvements || null,
+    recommendations: parsed.data.recommendations || null,
+  };
+  await db.hteEvaluation.upsert({ where: { internId }, create: { internId, ...data }, update: data });
+  const hteName = str(fd, "hteName");
+  const hteAddress = opt(fd, "hteAddress");
+  const hteNature = opt(fd, "hteNatureOfBusiness");
+  if (hteName) {
+    const hteId = await findOrCreateHte(hteName);
+    if (hteId) {
+      await db.intern.update({ where: { id: internId }, data: { hteId } });
+      if (hteAddress !== null || hteNature !== null) {
+        await db.hte.update({
+          where: { id: hteId },
+          data: {
+            ...(hteAddress !== null ? { address: hteAddress } : {}),
+            ...(hteNature !== null ? { natureOfBusiness: hteNature } : {}),
+          },
+        });
+      }
+    }
+  }
+  revalidatePath("/student");
+  return { redirectTo: "/student?saved=hte" };
+}
+
+export async function sendMessageToAdviser(internId: string, fd: FormData): Promise<ActionResult> {
+  const intern = await myIntern(internId);
+  const body = str(fd, "body");
+  if (!body) return { error: "Type a message first." };
+  if (body.length > 1000) return { error: "Message is too long (max 1000 characters)." };
+  await db.internMessage.create({ data: { internId: intern.id, fromRole: "STUDENT", body } });
+  revalidatePath("/student");
+  return { ok: "Message sent to your adviser." };
+}
+
+export async function studentUploadSigned(internId: string, form: FormKey, fd: FormData): Promise<ActionResult> {
+  const intern = await myIntern(internId);
+  const submitted =
+    form === "STUDENT_INTERN"
+      ? await db.studentInternEvaluation.count({ where: { internId } })
+      : form === "TRAINING_SUPERVISOR"
+        ? await db.supervisorEvaluation.count({ where: { internId } })
+        : await db.hteEvaluation.count({ where: { internId } });
+  if (!submitted) return { error: "This evaluation has not been submitted yet." };
+  return storeSigned(intern.id, form, fd);
+}
