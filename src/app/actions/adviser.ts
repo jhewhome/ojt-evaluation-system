@@ -529,73 +529,129 @@ export async function createHte(fd: FormData): Promise<ActionResult> {
  * Imports HTEs from an Excel (.xlsx) or CSV (.csv) list.
  * The first column is the HTE name. Optional "Address" and "Nature of business" columns are read when the header row names them.
  */
+type HteRow = { name: string; address: string | null; natureOfBusiness: string | null };
+
+/**
+ * Reads one tab. A header row naming an HTE/company column is required, except for
+ * CSV files (allowNoHeader), where the first column is taken as the name.
+ * Returns null when the tab has no usable HTE table (for example a cover or notes sheet).
+ */
+function parseHteRows(rows: string[][], allowNoHeader: boolean): HteRow[] | null {
+  let nameCol = 0;
+  let addressCol = -1;
+  let natureCol = -1;
+  let start = -1;
+  for (let i = 0; i < Math.min(10, rows.length); i++) {
+    const header = rows[i].map((c) => c.toLowerCase());
+    const idx = header.findIndex((h) => /hte|name|company|establishment/.test(h));
+    if (idx >= 0) {
+      start = i + 1;
+      nameCol = idx;
+      addressCol = header.findIndex((h) => h.includes("address") && !h.includes("email"));
+      natureCol = header.findIndex((h) => h.includes("nature") || h.includes("business"));
+      break;
+    }
+  }
+  if (start < 0) {
+    if (!allowNoHeader) return null;
+    start = 0;
+  }
+  const out: HteRow[] = [];
+  for (const r of rows.slice(start)) {
+    const name = (r[nameCol] ?? "").replace(/\s+/g, " ").trim();
+    if (!name) continue;
+    out.push({
+      name,
+      address: addressCol >= 0 ? (r[addressCol] ?? "").trim() || null : null,
+      natureOfBusiness: natureCol >= 0 ? (r[natureCol] ?? "").trim() || null : null,
+    });
+  }
+  return out;
+}
+
+function cellToText(v: unknown): string {
+  if (v == null) return "";
+  if (typeof v === "object") {
+    if ("richText" in v && Array.isArray((v as { richText: { text?: string }[] }).richText)) {
+      return (v as { richText: { text?: string }[] }).richText.map((r) => r.text ?? "").join("");
+    }
+    if ("text" in v) return String((v as { text: unknown }).text ?? "");
+    if ("result" in v) return String((v as { result: unknown }).result ?? "");
+  }
+  return String(v);
+}
+
 export async function importHtes(fd: FormData): Promise<ActionResult> {
   await requireAdviser();
   const file = fd.get("file");
   if (!(file instanceof File) || file.size === 0) return { error: "Choose an Excel (.xlsx) or CSV (.csv) file." };
   if (file.size > 5 * 1024 * 1024) return { error: "File is too large (5 MB max)." };
 
-  type Row = { name: string; address: string | null; natureOfBusiness: string | null };
-  let rows: string[][] = [];
-  const isXlsx = file.name.toLowerCase().endsWith(".xlsx");
-  if (isXlsx) {
-    const ExcelJS = (await import("exceljs")).default;
-    const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(Buffer.from(await file.arrayBuffer()) as unknown as Parameters<typeof wb.xlsx.load>[0]);
-    const ws = wb.worksheets[0];
-    ws?.eachRow((row) => {
-      const cells: string[] = [];
-      for (let c = 1; c <= Math.max(3, row.cellCount); c++) {
-        const v = row.getCell(c).value;
-        cells.push(v == null ? "" : typeof v === "object" && "text" in v ? String(v.text) : String(v));
+  const lower = file.name.toLowerCase();
+  if (lower.endsWith(".xls")) {
+    return { error: "Old .xls format is not supported. Open it in Excel and Save As .xlsx or .csv first." };
+  }
+
+  type Row = HteRow;
+  const sheets: { name: string; rows: string[][] }[] = [];
+  const isXlsx = lower.endsWith(".xlsx");
+  try {
+    if (isXlsx) {
+      const ExcelJS = (await import("exceljs")).default;
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(Buffer.from(await file.arrayBuffer()) as unknown as Parameters<typeof wb.xlsx.load>[0]);
+      for (const ws of wb.worksheets) {
+        const sheetRows: string[][] = [];
+        ws.eachRow((row) => {
+          const cells: string[] = [];
+          for (let c = 1; c <= Math.max(3, row.cellCount); c++) {
+            cells.push(cellToText(row.getCell(c).value).trim());
+          }
+          if (cells.some(Boolean)) sheetRows.push(cells);
+        });
+        sheets.push({ name: ws.name, rows: sheetRows });
       }
-      rows.push(cells.map((s) => s.trim()));
-    });
-  } else {
-    const text = await file.text();
-    rows = text
-      .split(/\r?\n/)
-      .filter((l) => l.trim())
-      .map((l) => {
-        const out: string[] = [];
-        let cur = "";
-        let quoted = false;
-        for (const ch of l) {
-          if (ch === '"') quoted = !quoted;
-          else if (ch === "," && !quoted) {
-            out.push(cur.trim());
-            cur = "";
-          } else cur += ch;
-        }
-        out.push(cur.trim());
-        return out;
-      });
+    } else {
+      const text = await file.text();
+      const rows: string[][] = text
+        .split(/\r?\n/)
+        .filter((l) => l.trim())
+        .map((l) => {
+          const out: string[] = [];
+          let cur = "";
+          let quoted = false;
+          for (const ch of l) {
+            if (ch === '"') quoted = !quoted;
+            else if (ch === "," && !quoted) {
+              out.push(cur.trim());
+              cur = "";
+            } else cur += ch;
+          }
+          out.push(cur.trim());
+          return out;
+        });
+      sheets.push({ name: file.name, rows });
+    }
+  } catch (e) {
+    return { error: `Could not read the file: ${(e as Error).message}` };
   }
 
-  // Detect a header row that names the optional columns
-  let nameCol = 0;
-  let addressCol = -1;
-  let natureCol = -1;
-  let start = 0;
-  const header = rows[0]?.map((c) => c.toLowerCase()) ?? [];
-  if (header.some((h) => /hte|name|company|establishment/.test(h))) {
-    start = 1;
-    nameCol = Math.max(0, header.findIndex((h) => /hte|name|company|establishment/.test(h)));
-    addressCol = header.findIndex((h) => h.includes("address"));
-    natureCol = header.findIndex((h) => h.includes("nature") || h.includes("business"));
-  }
-
+  // Every tab with an HTE table is read; cover/notes tabs without one are skipped.
   const parsed: Row[] = [];
-  for (const r of rows.slice(start)) {
-    const name = (r[nameCol] ?? "").replace(/\s+/g, " ").trim();
-    if (!name) continue;
-    parsed.push({
-      name,
-      address: addressCol >= 0 ? (r[addressCol] ?? "").trim() || null : null,
-      natureOfBusiness: natureCol >= 0 ? (r[natureCol] ?? "").trim() || null : null,
-    });
+  const tabSummary: string[] = [];
+  const skippedTabs: string[] = [];
+  for (const sheet of sheets) {
+    const found = parseHteRows(sheet.rows, !isXlsx);
+    if (!found) {
+      skippedTabs.push(sheet.name);
+      continue;
+    }
+    parsed.push(...found);
+    tabSummary.push(`${sheet.name} (${found.length})`);
   }
-  if (!parsed.length) return { error: "No HTE names were found. Put the HTE name in the first column." };
+  if (!parsed.length) {
+    return { error: "No HTE names were found. Each tab needs a header row with a “Company Name” or “HTE” column." };
+  }
 
   let added = 0;
   let existed = 0;
@@ -616,7 +672,10 @@ export async function importHtes(fd: FormData): Promise<ActionResult> {
     }
   }
   revalidatePath("/adviser/htes");
-  return { ok: `Imported ${parsed.length} row(s): ${added} new HTE(s) added, ${existed} already in the directory.` };
+  const skippedNote = skippedTabs.length ? ` Skipped tabs with no HTE table: ${skippedTabs.join(", ")}.` : "";
+  return {
+    ok: `Imported ${parsed.length} row(s) from ${tabSummary.length} tab(s) — ${tabSummary.join(", ")}: ${added} new HTE(s) added, ${existed} already in the directory.${skippedNote}`,
+  };
 }
 
 export async function updateHte(hteId: string, fd: FormData): Promise<ActionResult> {
@@ -640,4 +699,45 @@ export async function mergeHte(sourceId: string, fd: FormData): Promise<ActionRe
   ]);
   revalidatePath("/adviser/htes");
   return { ok: "Merged." };
+}
+
+function hteDuplicateKey(h: { name: string; address: string | null; natureOfBusiness: string | null }) {
+  const norm = (s: string | null) =>
+    (s ?? "")
+      .trim()
+      .replace(/\s+/g, " ")
+      .toLowerCase();
+  return `${norm(h.name)}|${norm(h.address)}|${norm(h.natureOfBusiness)}`;
+}
+
+export async function mergeDuplicateHtes(): Promise<ActionResult> {
+  await requireAdviser();
+  const all = await db.hte.findMany({
+    include: { _count: { select: { interns: true } } },
+    orderBy: { name: "asc" },
+  });
+  const groups = new Map<string, typeof all>();
+  for (const h of all) {
+    const key = hteDuplicateKey(h);
+    const list = groups.get(key) ?? [];
+    list.push(h);
+    groups.set(key, list);
+  }
+
+  let mergedCount = 0;
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    group.sort((a, b) => b._count.interns - a._count.interns || a.id.localeCompare(b.id));
+    const [primary, ...dupes] = group;
+    const dupeIds = dupes.map((d) => d.id);
+    await db.$transaction([
+      db.intern.updateMany({ where: { hteId: { in: dupeIds } }, data: { hteId: primary.id } }),
+      db.hte.deleteMany({ where: { id: { in: dupeIds } } }),
+    ]);
+    mergedCount += dupeIds.length;
+  }
+
+  revalidatePath("/adviser/htes");
+  if (mergedCount === 0) return { ok: "No exact duplicates found." };
+  return { ok: `Merged ${mergedCount} duplicate HTE${mergedCount === 1 ? "" : "s"}.` };
 }
