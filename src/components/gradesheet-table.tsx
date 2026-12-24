@@ -246,16 +246,20 @@ export function GradesheetTable({
               type="button"
               disabled
               title="Save all grades first before downloading Excel"
-              className="btn-secondary cursor-not-allowed opacity-50"
+              className="btn cursor-not-allowed bg-emerald-700 text-white opacity-50"
             >
               Download Excel (.xlsx)
             </button>
           ) : (
-            <a href={excelUrl} className="btn-secondary">
+            <a href={excelUrl} className="btn bg-emerald-700 text-white hover:bg-emerald-800">
               Download Excel (.xlsx)
             </a>
           )}
-          <button type="button" onClick={downloadCsv} className="btn-secondary">
+          <button
+            type="button"
+            onClick={downloadCsv}
+            className="btn border border-sky-300 bg-sky-50 text-sky-900 hover:bg-sky-100"
+          >
             Download CSV
           </button>
           <button type="submit" disabled={!weightsValid} className="btn-primary">
@@ -299,8 +303,8 @@ export function GradesheetTable({
                         {r.hte ? ` · ${r.hte}` : ""}
                       </div>
                     </td>
-                    <td>
-                      <div className="flex items-center gap-1.5">
+                    <td className="align-middle">
+                      <div className="flex items-center gap-1 whitespace-nowrap">
                         <input
                           name={`cs_${r.id}`}
                           type="number"
@@ -310,13 +314,13 @@ export function GradesheetTable({
                           value={cs[r.id]}
                           onChange={(e) => setCs((prev) => ({ ...prev, [r.id]: e.target.value }))}
                           placeholder={`0-${wCs}`}
-                          className="input w-20 py-1 text-right text-xs"
+                          className="input !w-16 shrink-0 px-2 py-1 text-right text-xs"
                         />
-                        <span className="text-stone-500">/ {wCs}</span>
+                        <span className="shrink-0 text-stone-500">/ {wCs}</span>
                       </div>
                     </td>
-                    <td>
-                      <div className="flex items-center gap-1.5">
+                    <td className="align-middle">
+                      <div className="flex items-center gap-1 whitespace-nowrap">
                         <input
                           name={`pf_${r.id}`}
                           type="number"
@@ -326,13 +330,13 @@ export function GradesheetTable({
                           value={pf[r.id]}
                           onChange={(e) => setPf((prev) => ({ ...prev, [r.id]: e.target.value }))}
                           placeholder={`0-${wPf}`}
-                          className="input w-20 py-1 text-right text-xs"
+                          className="input !w-16 shrink-0 px-2 py-1 text-right text-xs"
                         />
-                        <span className="text-stone-500">/ {wPf}</span>
+                        <span className="shrink-0 text-stone-500">/ {wPf}</span>
                       </div>
                     </td>
-                    <td>
-                      <div className="flex items-center gap-1.5">
+                    <td className="align-middle">
+                      <div className="flex items-center gap-1 whitespace-nowrap">
                         <input
                           name={`sup_${r.id}`}
                           type="number"
@@ -344,9 +348,9 @@ export function GradesheetTable({
                           placeholder={
                             r.supervisorTotal !== null ? ((r.supervisorTotal * wSup) / 100).toFixed(2) : `0-${wSup}`
                           }
-                          className="input w-20 py-1 text-right text-xs"
+                          className="input !w-16 shrink-0 px-2 py-1 text-right text-xs"
                         />
-                        <span className="text-stone-500">/ {wSup}</span>
+                        <span className="shrink-0 text-stone-500">/ {wSup}</span>
                       </div>
                       <div className="mt-0.5 text-[11px] text-stone-500">
                         {isManualSup ? (() => {
