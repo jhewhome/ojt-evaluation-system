@@ -5,6 +5,7 @@ import { requireAdviser } from "@/lib/auth";
 import { appUrl, formStatus, fullName, getIntern, listName, supervisorLink } from "@/lib/data";
 import { FORM_LABELS, SLUG_OF, type FormKey } from "@/lib/forms";
 import { loginDetailsEmail, mailto, studentNotice, supervisorEmail } from "@/lib/mail";
+import { isSmtpConfigured } from "@/lib/mailer";
 import {
   adviserDeleteSigned,
   adviserUploadSigned,
@@ -12,8 +13,10 @@ import {
   markLinkSent,
   regenerateLink,
   removeIntern,
+  resetAndEmailStudentPassword,
   resetStudentPassword,
   sendMessageToStudent,
+  sendStudentLoginEmail,
   sendSupervisorLinkToStudent,
   setSupervisorEditable,
   updateIntern,
@@ -65,6 +68,7 @@ export default async function InternPage({ params }: PageProps<"/adviser/interns
     appUrl: appUrl(),
     adviserName,
   });
+  const smtpReady = isSmtpConfigured();
   const siSigned = intern.uploads.some((u) => u.form === "STUDENT_INTERN");
   const linkOpen = intern.supervisorEditable && !siSigned;
 
@@ -333,24 +337,66 @@ export default async function InternPage({ params }: PageProps<"/adviser/interns
                   The student still has a temporary password. Send it to them by email.
                   {!intern.user.email && " Add their email in Student & internship details first."}
                 </p>
-                <div className="mt-2">
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <span>
+                    Temporary password: <code className="font-mono font-semibold">{intern.user.tempPassword}</code>
+                  </span>
+                  <CopyButton text={intern.user.tempPassword} label="Copy password" />
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
                   {intern.user.email ? (
-                    <MailtoButton
-                      href={mailto(
-                        intern.user.email,
-                        loginEmail.subject,
-                        loginEmail.body,
-                      )}
-                    >
-                      Email login details
-                    </MailtoButton>
+                    <>
+                      <ActionButton
+                        action={sendStudentLoginEmail.bind(null, intern.id)}
+                        confirm={`Send temporary password email directly to ${intern.user.email}?`}
+                        className="btn-primary btn-sm"
+                      >
+                        Send login email
+                      </ActionButton>
+                      <MailtoButton
+                        href={mailto(
+                          intern.user.email,
+                          loginEmail.subject,
+                          loginEmail.body,
+                        )}
+                      >
+                        Open email draft
+                      </MailtoButton>
+                    </>
                   ) : (
                     <span className="text-stone-500">No student email on file.</span>
                   )}
                 </div>
               </div>
             )}
+            {!intern.user.tempPassword && intern.user.mustChangePassword && (
+              <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                <div className="font-medium">First login not completed yet</div>
+                <p className="mt-1">
+                  This student was added before temporary passwords were saved, so it can&apos;t be shown. Generate a new one to
+                  copy or email it.
+                </p>
+                <div className="mt-2">
+                  <ActionButton
+                    action={resetStudentPassword.bind(null, intern.id)}
+                    className="btn-primary btn-sm"
+                    confirm="Generate a new temporary password for this student? Their old one will stop working."
+                  >
+                    Generate temporary password
+                  </ActionButton>
+                </div>
+              </div>
+            )}
             <div className="flex flex-wrap gap-2">
+              {intern.user.email && smtpReady && (
+                <ActionButton
+                  action={resetAndEmailStudentPassword.bind(null, intern.id)}
+                  confirm={`Generate a new temporary password and email it to ${intern.user.email}? Their current password will stop working.`}
+                  className="btn-primary btn-sm"
+                >
+                  Reset &amp; email new password
+                </ActionButton>
+              )}
               <ActionButton
                 action={resetStudentPassword.bind(null, intern.id)}
                 confirm="Generate a new random temporary password for this student?"

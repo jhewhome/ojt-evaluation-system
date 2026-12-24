@@ -4,8 +4,10 @@ import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { hashPassword, newToken, requireAdviser } from "@/lib/auth";
-import { supervisorLink } from "@/lib/data";
+import { appUrl, supervisorLink } from "@/lib/data";
 import { findOrCreateHte, parseHteEval, parseStudentInternEval, parseSupervisorEval } from "@/lib/evaluations";
+import { loginDetailsEmail } from "@/lib/mail";
+import { isSmtpConfigured, sendMail } from "@/lib/mailer";
 import { deleteUpload } from "@/lib/storage";
 import { storeSigned } from "@/lib/signed";
 import { parseStudentFile } from "@/lib/student-import";
@@ -479,7 +481,114 @@ export async function resetStudentPassword(internId: string): Promise<ActionResu
     data: { passwordHash: await hashPassword(tempPassword), tempPassword, mustChangePassword: true },
   });
   revalidatePath(`/adviser/interns/${intern.id}`);
-  return { ok: "Password reset. Use Email login details on their page to send the new temporary password." };
+  return { ok: "Password reset. Use Send login email or Copy password on their page." };
+}
+
+export async function resetAndEmailStudentPassword(internId: string): Promise<ActionResult> {
+  const adviser = await requireAdviser();
+  const intern = await ownedIntern(internId);
+  if (!intern.user.email) return { error: "This student has no email address on file. Add their email first." };
+  if (!isSmtpConfigured()) {
+    return { error: "Direct email sending is not configured yet. Add SMTP_HOST, SMTP_USER, and SMTP_PASS to your environment file." };
+  }
+  const tempPassword = generateTempPassword();
+  await db.user.update({
+    where: { id: intern.userId },
+    data: { passwordHash: await hashPassword(tempPassword), tempPassword, mustChangePassword: true },
+  });
+  revalidatePath(`/adviser/interns/${intern.id}`);
+  const msg = loginDetailsEmail({
+    studentName: intern.user.firstName,
+    studentNumber: intern.user.username,
+    tempPassword,
+    appUrl: appUrl(),
+    adviserName: `${adviser.firstName} ${adviser.lastName}`,
+  });
+  try {
+    await sendMail({ to: intern.user.email, subject: msg.subject, text: msg.body, replyTo: adviser.email });
+    return { ok: `New temporary password emailed to ${intern.user.email}. Their old password no longer works.` };
+  } catch (e) {
+    return { error: `The password was reset, but the email failed (${(e as Error).message}). Use Copy password on this page instead.` };
+  }
+}
+
+export async function sendStudentLoginEmail(internId: string): Promise<ActionResult> {
+  const adviser = await requireAdviser();
+  const intern = await ownedIntern(internId);
+  if (!intern.user.tempPassword) return { error: "This student has already changed their password. Reset it first if they need a new temporary password." };
+  if (!intern.user.email) return { error: "This student has no email address on file. Add their email first." };
+  if (!isSmtpConfigured()) {
+    return { error: "Direct email sending is not configured yet. Add SMTP_HOST, SMTP_USER, and SMTP_PASS to your environment file." };
+  }
+  const msg = loginDetailsEmail({
+    studentName: intern.user.firstName,
+    studentNumber: intern.user.username,
+    tempPassword: intern.user.tempPassword,
+    appUrl: appUrl(),
+    adviserName: `${adviser.firstName} ${adviser.lastName}`,
+  });
+  try {
+    await sendMail({ to: intern.user.email, subject: msg.subject, text: msg.body, replyTo: adviser.email });
+    return { ok: `Login details sent to ${intern.user.email}.` };
+  } catch (e) {
+    return { error: `Failed to send email: ${(e as Error).message}` };
+  }
+}
+
+export async function sendAllSectionLoginEmails(sectionId: string): Promise<ActionResult> {
+  const adviser = await requireAdviser();
+  const section = await ownedSection(sectionId);
+  if (!isSmtpConfigured()) {
+    return { error: "Direct email sending is not configured yet. Add SMTP_HOST, SMTP_USER, and SMTP_PASS to your environment file." };
+  }
+  const interns = await db.intern.findMany({
+    where: { sectionId: section.id },
+    include: { user: true },
+  });
+  const needsLogin = (i: (typeof interns)[number]) => Boolean(i.user.tempPassword || i.user.mustChangePassword);
+  const pending = interns.filter((i) => needsLogin(i) && i.user.email);
+  const missingEmail = interns.filter((i) => needsLogin(i) && !i.user.email).length;
+  if (pending.length === 0) {
+    return {
+      error: missingEmail
+        ? `No pending students have an email address on file (${missingEmail} missing email).`
+        : "No students in this section still have a temporary password.",
+    };
+  }
+
+  let sent = 0;
+  const failed: string[] = [];
+  const adviserName = `${adviser.firstName} ${adviser.lastName}`;
+  const url = appUrl();
+
+  for (const intern of pending) {
+    let tempPassword = intern.user.tempPassword;
+    if (!tempPassword) {
+      tempPassword = generateTempPassword();
+      await db.user.update({
+        where: { id: intern.userId },
+        data: { passwordHash: await hashPassword(tempPassword), tempPassword, mustChangePassword: true },
+      });
+    }
+    const msg = loginDetailsEmail({
+      studentName: intern.user.firstName,
+      studentNumber: intern.user.username,
+      tempPassword,
+      appUrl: url,
+      adviserName,
+    });
+    try {
+      await sendMail({ to: intern.user.email!, subject: msg.subject, text: msg.body, replyTo: adviser.email });
+      sent++;
+    } catch {
+      failed.push(intern.user.email!);
+    }
+  }
+
+  const parts = [`Sent login details to ${sent} student${sent === 1 ? "" : "s"}.`];
+  if (missingEmail) parts.push(`${missingEmail} skipped (no email on file).`);
+  if (failed.length) parts.push(`${failed.length} failed (${failed.slice(0, 3).join(", ")}${failed.length > 3 ? "…" : ""}).`);
+  return sent > 0 ? { ok: parts.join(" ") } : { error: parts.join(" ") };
 }
 
 export async function removeIntern(internId: string): Promise<ActionResult> {

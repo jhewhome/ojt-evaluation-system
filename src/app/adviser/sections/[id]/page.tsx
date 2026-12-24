@@ -5,7 +5,7 @@ import { requireAdviser } from "@/lib/auth";
 import { getProgramGroups } from "@/lib/catalog";
 import { formStatus, internInclude, isCleared, listName } from "@/lib/data";
 import { FORM_SHORT, SLUG_OF, type FormKey } from "@/lib/forms";
-import { addStudent, bulkAddStudents, deleteSection, importStudentsFile, setPortfolio, updateSection } from "@/app/actions/adviser";
+import { addStudent, bulkAddStudents, deleteSection, importStudentsFile, sendAllSectionLoginEmails, setPortfolio, updateSection } from "@/app/actions/adviser";
 import { ActionForm } from "@/components/action-form";
 import { ActionButton, CheckboxAction } from "@/components/action-button";
 import { SectionFields } from "@/components/section-fields";
@@ -38,6 +38,7 @@ export default async function SectionPage({ params }: PageProps<"/adviser/sectio
   }));
   const portfolios = interns.filter((i) => i.portfolioSubmitted).length;
   const cleared = interns.filter(isCleared).length;
+  const pendingEmailCount = interns.filter((i) => (i.user.tempPassword || i.user.mustChangePassword) && i.user.email).length;
 
   return (
     <>
@@ -47,13 +48,31 @@ export default async function SectionPage({ params }: PageProps<"/adviser/sectio
         subtitle={`${section.program} · ${section.schoolTerm}, AY ${section.academicYear} · ${section.adviserNames}`}
         actions={
           <div className="flex flex-wrap gap-2">
-            <Link href={`/adviser/sections/${section.id}/grades`} className="btn-secondary">
+            {pendingEmailCount > 0 && (
+              <ActionButton
+                action={sendAllSectionLoginEmails.bind(null, section.id)}
+                confirm={`Send login emails to all ${pendingEmailCount} student${pendingEmailCount === 1 ? "" : "s"} in ${section.name} who haven't logged in yet? Students without a saved temporary password get a new one.`}
+                className="btn border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+              >
+                Send login emails ({pendingEmailCount})
+              </ActionButton>
+            )}
+            <Link
+              href={`/adviser/sections/${section.id}/grades`}
+              className="btn border border-sky-300 bg-sky-50 text-sky-900 hover:bg-sky-100"
+            >
               Gradesheet
             </Link>
-            <Link href={`/adviser/sections/${section.id}/tabulation`} className="btn-secondary">
+            <Link
+              href={`/adviser/sections/${section.id}/tabulation`}
+              className="btn border border-indigo-300 bg-indigo-50 text-indigo-900 hover:bg-indigo-100"
+            >
               Preview tabulation
             </Link>
-            <a href={`/api/tabulation/${section.id}`} className="btn-primary">
+            <a
+              href={`/api/tabulation/${section.id}`}
+              className="btn bg-emerald-700 text-white hover:bg-emerald-800"
+            >
               Download tabulation (.xlsx)
             </a>
           </div>
