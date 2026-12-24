@@ -1,27 +1,47 @@
-# Deploying to ojt.jhewhome.xyz
+# Deploying to ojt.jhewhome.xyz (Oracle Cloud Free Tier)
 
-The app runs on a small Linux VPS in Docker. A Cloudflare Tunnel publishes it at
+The app runs in Docker on a free Oracle Cloud server. A Cloudflare Tunnel publishes it at
 `https://ojt.jhewhome.xyz`, so the server needs no open web ports and no SSL certificates.
 The database (SQLite) and signed uploads live in a Docker volume that survives restarts and updates.
+The code is pulled from GitHub: `https://github.com/jhewhome/ojt-evaluation-system`.
 
-## 1. Rent a VPS
+## 1. Create the Oracle Cloud server
 
-- Ubuntu 24.04, **2 GB RAM recommended** (Chromium renders the PDFs). 1 GB works if you add swap (step 2).
-- Pick a **Singapore** region for the lowest latency from the Philippines.
-- Any provider works: Hetzner, DigitalOcean, Vultr, Linode, or Oracle Cloud Free Tier.
-- Note the server's IP address and log in: `ssh root@SERVER_IP`
+1. Sign up at <https://www.oracle.com/cloud/free/>. A card is needed for verification; Always Free
+   resources are not charged. Choose **Singapore** as the home region (it cannot be changed later).
+2. **Compute → Instances → Create instance**:
+   - **Name**: `ojt`
+   - **Image**: Canonical **Ubuntu 24.04** (not "Minimal").
+   - **Shape**: **Ampere → VM.Standard.A1.Flex**, **2 OCPU, 12 GB memory** (Always Free covers up to 4 OCPU / 24 GB).
+   - **Networking**: keep the defaults and make sure **Assign a public IPv4 address** is on.
+   - **SSH keys**: choose **Generate a key pair for me** and **download the private key** (save it as
+     `C:\Users\<you>\.ssh\oracle-ojt.key`).
+3. Click **Create** and copy the **Public IP address** once it is running.
 
-## 2. Prepare the server
+If you see **"Out of capacity"**, try another availability domain, try again later, or upgrade the account
+to **Pay As You Go** (Always Free resources stay free, and it also stops Oracle from reclaiming idle servers).
+
+No firewall changes are needed in Oracle: the Cloudflare Tunnel only makes outgoing connections.
+
+## 2. Log in and prepare the server
+
+From PowerShell on Windows:
+
+```powershell
+icacls $env:USERPROFILE\.ssh\oracle-ojt.key /inheritance:r /grant:r "$($env:USERNAME):R"
+ssh -i $env:USERPROFILE\.ssh\oracle-ojt.key ubuntu@SERVER_IP
+```
+
+On the server:
 
 ```sh
-apt update && apt upgrade -y
-curl -fsSL https://get.docker.com | sh
-ufw allow OpenSSH && ufw --force enable
-
-# Only if the server has 1 GB RAM:
-fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
-echo '/swapfile none swap sw 0 0' >> /etc/fstab
+sudo apt update && sudo apt upgrade -y
+curl -fsSL https://get.docker.com | sudo sh
+sudo usermod -aG docker ubuntu
+exit
 ```
+
+Log in again (so the `docker` group applies) and check: `docker run --rm hello-world`
 
 ## 3. Create the Cloudflare Tunnel
 
@@ -29,19 +49,12 @@ echo '/swapfile none swap sw 0 0' >> /etc/fstab
 2. Name it `ojt`. On the install screen, copy the long token after `--token` (you only need the token).
 3. **Public hostname**: subdomain `ojt`, domain `jhewhome.xyz`, service type **HTTP**, URL `app:3000`.
 
-## 4. Upload the project from Windows
-
-In PowerShell, inside the project folder:
-
-```powershell
-tar -czf ..\ojt-deploy.tar.gz --exclude=node_modules --exclude=.next --exclude=storage --exclude=backups --exclude=.env --exclude=prisma/dev.db --exclude=prisma/dev.db-journal .
-scp ..\ojt-deploy.tar.gz root@SERVER_IP:/opt/
-```
-
-On the server:
+## 4. Get the code
 
 ```sh
-mkdir -p /opt/ojt && tar -xzf /opt/ojt-deploy.tar.gz -C /opt/ojt && cd /opt/ojt
+sudo mkdir -p /opt/ojt && sudo chown ubuntu:ubuntu /opt/ojt
+git clone https://github.com/jhewhome/ojt-evaluation-system.git /opt/ojt
+cd /opt/ojt
 ```
 
 ## 5. Configure
@@ -50,67 +63,68 @@ mkdir -p /opt/ojt && tar -xzf /opt/ojt-deploy.tar.gz -C /opt/ojt && cd /opt/ojt
 cp .env.production.example .env.production
 openssl rand -hex 32   # paste as SESSION_SECRET
 openssl rand -hex 12   # paste as SETUP_TOKEN
-nano .env.production   # also paste TUNNEL_TOKEN from step 3
+nano .env.production   # also paste TUNNEL_TOKEN from step 3; save with Ctrl+O, Enter, Ctrl+X
 ```
 
 ## 6. Start
 
 ```sh
-docker compose up -d --build
-docker compose logs -f app   # wait for "Ready", then Ctrl+C
+docker compose up -d --build     # the first build takes about 5–10 minutes
+docker compose logs -f app       # wait for "Ready", then Ctrl+C
 ```
 
 Open `https://ojt.jhewhome.xyz`.
 
-## 7. First adviser account
+## 7. Bring over your local data
 
-Pick one:
-
-**Start fresh (recommended for real use).** Open `https://ojt.jhewhome.xyz/setup` and enter the
-`SETUP_TOKEN` as the setup code. Without the code, nobody else can claim the admin account.
-
-**Bring over your current local data.** From Windows, in the project folder:
+On Windows, in the project folder:
 
 ```powershell
-ssh root@SERVER_IP "mkdir -p /opt/ojt/migrate"
-scp prisma\dev.db root@SERVER_IP:/opt/ojt/migrate/ojt.db
-scp -r storage\uploads root@SERVER_IP:/opt/ojt/migrate/uploads
+node scripts\snapshot-db.mjs
+$key = "$env:USERPROFILE\.ssh\oracle-ojt.key"
+ssh -i $key ubuntu@SERVER_IP "mkdir -p ~/migrate"
+scp -i $key backups\ojt-migrate.db ubuntu@SERVER_IP:~/migrate/ojt.db
+scp -i $key -r storage\uploads ubuntu@SERVER_IP:~/migrate/uploads
 ```
 
-Then on the server:
+(Skip the last `scp` if `storage\uploads` does not exist yet.)
+
+On the server:
 
 ```sh
 cd /opt/ojt
 docker compose stop app
-docker compose cp migrate/ojt.db app:/data/ojt.db
-docker compose cp migrate/uploads app:/data/storage/uploads
+docker compose cp ~/migrate/ojt.db app:/data/ojt.db
+docker compose cp ~/migrate/uploads app:/data/storage/uploads
 docker compose run --rm -u root --entrypoint chown app -R node:node /data
 docker compose start app
-rm -rf migrate
+rm -rf ~/migrate
 ```
 
-Your local data includes test students and the adviser password that was exposed in the dev
-server log, so **change the adviser password right after logging in**.
+Log in with your local adviser account and **change the adviser password right away** (it appeared
+in the dev server log). Test students come along too; delete any you don't need.
+
+To start fresh instead, skip this step and open `https://ojt.jhewhome.xyz/setup` with the `SETUP_TOKEN`.
 
 ## 8. Daily backups
 
 ```sh
 cd /opt/ojt
-sed -i 's/\r$//' scripts/backup.sh && chmod +x scripts/backup.sh
+chmod +x scripts/backup.sh
 ./scripts/backup.sh                      # test it once
 crontab -e                               # add the line below
 0 2 * * * cd /opt/ojt && ./scripts/backup.sh >> backups/backup.log 2>&1
 ```
 
 Backups older than 14 days are deleted. Download a copy off the server now and then:
-`scp root@SERVER_IP:/opt/ojt/backups/ojt-*.tar.gz .`
+`scp -i $env:USERPROFILE\.ssh\oracle-ojt.key ubuntu@SERVER_IP:/opt/ojt/backups/ojt-*.tar.gz .`
 
 ## Updating the app
 
-Repeat step 4 (upload and extract over `/opt/ojt`), then:
+Push changes to GitHub from Windows, then on the server:
 
 ```sh
-cd /opt/ojt && docker compose up -d --build
+cd /opt/ojt && git pull && docker compose up -d --build
 ```
 
 Data in the volume is kept. Schema changes are applied automatically at startup; changes that would
