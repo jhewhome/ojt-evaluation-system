@@ -68,7 +68,10 @@ export default async function AdviserHome() {
       <div className="card max-w-3xl">
         <h2 className="mb-4 font-semibold">Create a section</h2>
         <ActionForm action={createSection} className="space-y-4">
-          <SectionFields defaultAdviser={`${user.firstName} ${user.lastName}`} programGroups={programGroups} />
+          <SectionFields
+            defaultAdviser={[user.firstName, user.middleName, user.lastName].filter(Boolean).join(" ")}
+            programGroups={programGroups}
+          />
           <button className="btn-primary">Create section</button>
         </ActionForm>
       </div>

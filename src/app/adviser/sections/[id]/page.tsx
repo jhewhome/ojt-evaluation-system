@@ -12,9 +12,13 @@ import { SectionFields } from "@/components/section-fields";
 import { PageHeader, Pill, StatusBadge } from "@/components/ui";
 
 const FORMS: FormKey[] = ["STUDENT_INTERN", "TRAINING_SUPERVISOR", "HTE"];
+type Tab = "students" | "add" | "import" | "settings";
 
-export default async function SectionPage({ params }: PageProps<"/adviser/sections/[id]">) {
+export default async function SectionPage({ params, searchParams }: PageProps<"/adviser/sections/[id]">) {
   const { id } = await params;
+  const sp = await searchParams;
+  const tab: Tab =
+    sp.tab === "add" || sp.tab === "import" || sp.tab === "settings" ? sp.tab : "students";
   const user = await requireAdviser();
   const [section, programGroups] = await Promise.all([
     db.section.findUnique({ where: { id }, include: { interns: { include: internInclude } } }),
@@ -40,14 +44,29 @@ export default async function SectionPage({ params }: PageProps<"/adviser/sectio
   const cleared = interns.filter(isCleared).length;
   const pendingEmailCount = interns.filter((i) => (i.user.tempPassword || i.user.mustChangePassword) && i.user.email).length;
 
+  const base = `/adviser/sections/${section.id}`;
+  const tabs: { id: Tab; label: string; href: string }[] = [
+    { id: "students", label: `Students (${interns.length})`, href: base },
+    { id: "add", label: "Add student", href: `${base}?tab=add` },
+    { id: "import", label: "Import class list", href: `${base}?tab=import` },
+    { id: "settings", label: "Section settings", href: `${base}?tab=settings` },
+  ];
+
   return (
     <>
       <PageHeader
         back={{ href: "/adviser", label: "All sections" }}
         title={section.name}
-        subtitle={`${section.program} · ${section.schoolTerm}, AY ${section.academicYear} · ${section.adviserNames}`}
+        subtitle={
+          <div className="space-y-1">
+            <div className="font-medium text-stone-800">{section.program}</div>
+            <div className="text-sm text-stone-600">
+              {section.schoolTerm}, AY {section.academicYear} · {section.adviserNames}
+            </div>
+          </div>
+        }
         actions={
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
             {pendingEmailCount > 0 && (
               <ActionButton
                 action={sendAllSectionLoginEmails.bind(null, section.id)}
@@ -79,6 +98,24 @@ export default async function SectionPage({ params }: PageProps<"/adviser/sectio
         }
       />
 
+      <nav className="mb-6 flex flex-wrap gap-1 border-b border-stone-200">
+        {tabs.map((t) => (
+          <Link
+            key={t.id}
+            href={t.href}
+            className={`-mb-px rounded-t-lg border px-4 py-2 text-sm font-medium transition ${
+              tab === t.id
+                ? "border-stone-200 border-b-white bg-white text-stone-900"
+                : "border-transparent text-stone-500 hover:text-stone-800"
+            }`}
+          >
+            {t.label}
+          </Link>
+        ))}
+      </nav>
+
+      {tab === "students" && (
+      <>
       <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         {counts.map((c) => (
           <div key={c.form} className="card py-4">
@@ -125,7 +162,15 @@ export default async function SectionPage({ params }: PageProps<"/adviser/sectio
             {interns.length === 0 && (
               <tr>
                 <td colSpan={8} className="py-8 text-center text-stone-500">
-                  No students yet. Add them below.
+                  No students yet.{" "}
+                  <Link href={`${base}?tab=add`} className="link">
+                    Add a student
+                  </Link>{" "}
+                  or{" "}
+                  <Link href={`${base}?tab=import`} className="link">
+                    import a class list
+                  </Link>
+                  .
                 </td>
               </tr>
             )}
@@ -188,9 +233,11 @@ export default async function SectionPage({ params }: PageProps<"/adviser/sectio
           </tbody>
         </table>
       </div>
+      </>
+      )}
 
-      <div className="mb-8 grid gap-6 lg:grid-cols-2">
-        <div className="card">
+      {tab === "add" && (
+        <div className="card max-w-2xl">
           <h2 className="mb-1 font-semibold">Add a student</h2>
           <p className="mb-4 text-sm text-stone-600">The student logs in with their student number and a generated temporary password (visible on their page until they change it).</p>
           <ActionForm action={addStudent.bind(null, section.id)} className="space-y-3" resetOnSuccess>
@@ -216,11 +263,18 @@ export default async function SectionPage({ params }: PageProps<"/adviser/sectio
                 <input name="middleName" className="input" />
               </div>
             </div>
-            <button className="btn-primary">Add student</button>
+            <div className="flex items-center gap-3 pt-2">
+              <button className="btn-primary">Add student</button>
+              <Link href={base} className="link text-sm">
+                Back to students
+              </Link>
+            </div>
           </ActionForm>
         </div>
+      )}
 
-        <div className="card space-y-5">
+      {tab === "import" && (
+        <div className="card max-w-2xl space-y-5">
           <div>
             <h2 className="mb-1 font-semibold">Import class list (Excel, CSV, or PDF)</h2>
             <p className="mb-3 text-sm text-stone-600">
@@ -252,43 +306,50 @@ export default async function SectionPage({ params }: PageProps<"/adviser/sectio
                 placeholder={"2022-00123-TG-0\tAdison\tAlliah Haz\t\talliah@example.com\n2022-00124-TG-0\tAlfaro\tXander\tD.\t"}
                 required
               />
-              <button className="btn-secondary">Add pasted rows</button>
+              <div className="flex items-center gap-3">
+                <button className="btn-secondary">Add pasted rows</button>
+                <Link href={base} className="link text-sm">
+                  Back to students
+                </Link>
+              </div>
             </ActionForm>
           </div>
         </div>
-      </div>
+      )}
 
-      <details className="card">
-        <summary className="cursor-pointer font-semibold">Section settings</summary>
-        <ActionForm action={updateSection.bind(null, section.id)} className="mt-4 space-y-4">
-          <SectionFields values={section} programGroups={programGroups} />
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              name="allowStudentSelfEncode"
-              defaultChecked={section.allowStudentSelfEncode}
-              className="h-4 w-4 accent-[#7b1113]"
-            />
-            Allow students to encode their Student-Intern evaluation (for completed classes with signed copies)
-          </label>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" name="archived" defaultChecked={section.archived} className="h-4 w-4 accent-[#7b1113]" />
-            Archive this section (moves it to the bottom of the list)
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <button className="btn-primary">Save section</button>
+      {tab === "settings" && (
+        <div className="card max-w-2xl">
+          <h2 className="mb-4 font-semibold">Section settings</h2>
+          <ActionForm action={updateSection.bind(null, section.id)} className="space-y-4">
+            <SectionFields values={section} programGroups={programGroups} />
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                name="allowStudentSelfEncode"
+                defaultChecked={section.allowStudentSelfEncode}
+                className="h-4 w-4 accent-[#7b1113]"
+              />
+              Allow students to encode their Student-Intern evaluation (for completed classes with signed copies)
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" name="archived" defaultChecked={section.archived} className="h-4 w-4 accent-[#7b1113]" />
+              Archive this section (moves it to the bottom of the list)
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <button className="btn-primary">Save section</button>
+            </div>
+          </ActionForm>
+          <div className="mt-6 border-t border-stone-200 pt-4">
+            <ActionButton
+              action={deleteSection.bind(null, section.id)}
+              className="btn-danger btn-sm"
+              confirm={`Delete ${section.name} and all of its evaluations? This cannot be undone.`}
+            >
+              Delete section
+            </ActionButton>
           </div>
-        </ActionForm>
-        <div className="mt-6 border-t border-stone-200 pt-4">
-          <ActionButton
-            action={deleteSection.bind(null, section.id)}
-            className="btn-danger btn-sm"
-            confirm={`Delete ${section.name} and all of its evaluations? This cannot be undone.`}
-          >
-            Delete section
-          </ActionButton>
         </div>
-      </details>
+      )}
     </>
   );
 }

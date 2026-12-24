@@ -35,17 +35,19 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-      <div>
-        {back && (
-          <Link href={back.href} className="mb-1 inline-block text-sm text-stone-500 hover:text-brand">
-            ← {back.label}
-          </Link>
-        )}
-        <h1 className="text-2xl font-semibold text-stone-900">{title}</h1>
-        {subtitle && <p className="mt-1 text-sm text-stone-600">{subtitle}</p>}
+    <div className="mb-6">
+      {back && (
+        <Link href={back.href} className="mb-1 inline-block text-sm text-stone-500 hover:text-brand">
+          ← {back.label}
+        </Link>
+      )}
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-2xl font-semibold text-stone-900">{title}</h1>
+          {subtitle && <div className="mt-1 text-sm text-stone-600">{subtitle}</div>}
+        </div>
+        {actions && <div className="flex shrink-0 flex-wrap items-center gap-2 lg:justify-end">{actions}</div>}
       </div>
-      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
     </div>
   );
 }

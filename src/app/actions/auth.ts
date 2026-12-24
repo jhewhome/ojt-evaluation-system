@@ -72,6 +72,15 @@ export async function updateMyName(fd: FormData): Promise<ActionResult> {
   const middleName = str(fd, "middleName") || null;
   const lastName = str(fd, "lastName");
   if (!firstName || !lastName) return { error: "First name and last name are required." };
+  const oldFull = [user.firstName, user.middleName, user.lastName].filter(Boolean).join(" ");
+  const oldShort = `${user.firstName} ${user.lastName}`.trim();
+  const newFull = [firstName, middleName, lastName].filter(Boolean).join(" ");
   await db.user.update({ where: { id: user.id }, data: { firstName, middleName, lastName } });
+  if (user.role === "ADVISER" && newFull !== oldFull) {
+    await db.section.updateMany({
+      where: { ownerId: user.id, adviserNames: { in: [oldFull, oldShort] } },
+      data: { adviserNames: newFull },
+    });
+  }
   return { ok: "Name updated." };
 }
