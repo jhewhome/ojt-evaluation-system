@@ -53,6 +53,14 @@ img {
   @apply text-brand underline-offset-2 hover:underline;
 }
 
+.back-to-top {
+  bottom: calc(1rem + env(safe-area-inset-bottom));
+}
+
+body:has([data-floating-save]) .back-to-top {
+  bottom: calc(5.75rem + env(safe-area-inset-bottom));
+}
+
 @layer components {
   form > .btn-primary {
     margin-top: 0.75rem;

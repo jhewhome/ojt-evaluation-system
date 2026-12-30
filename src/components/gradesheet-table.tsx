@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ActionForm, type ActionResult } from "./action-form";
 
 export type GradeRow = {
@@ -155,6 +155,9 @@ export function GradesheetTable({
     Object.fromEntries(rows.map((r) => [r.id, r.supervisorGrade === null ? "" : String(r.supervisorGrade)])),
   );
   const [dirty, setDirty] = useState(false);
+  const saveCardRef = useRef<HTMLDivElement>(null);
+  const [saveCardInView, setSaveCardInView] = useState(true);
+  const showFloatingSave = dirty && !saveCardInView;
 
   const wCs = Number(csWeight) || 0;
   const wPf = Number(pfWeight) || 0;
@@ -171,6 +174,16 @@ export function GradesheetTable({
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [dirty]);
+
+  useEffect(() => {
+    const node = saveCardRef.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      setSaveCardInView(entry.isIntersecting);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
   async function handleAction(fd: FormData) {
     const res = await action(fd);
@@ -272,7 +285,11 @@ export function GradesheetTable({
   );
 
   return (
-    <ActionForm action={handleAction} className="space-y-4" messagePosition="top">
+    <ActionForm
+      action={handleAction}
+      className={`space-y-4 ${showFloatingSave ? "pb-24" : ""}`}
+      messagePosition="top"
+    >
       {rows.map((r) => (
         <span key={r.id} className="hidden">
           <input type="hidden" name={`cs_${r.id}`} value={cs[r.id] ?? ""} />
@@ -360,18 +377,27 @@ export function GradesheetTable({
         </div>
       </div>
 
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+      <div className="card">
         <p className="text-sm text-stone-600">
           Enter the <b>Grade Obtained</b> points from the Final Grade table (e.g. 27.4 of {wCs}, 30 of {wPf}, 36.6 of{" "}
           {wSup}). Leave <b>Training Supervisor</b> blank to compute it from the encoded Student-Intern evaluation.
         </p>
-        <div className="hidden flex-wrap items-center gap-2 lg:flex">
-          {dirty && (
-            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800">
-              Unsaved changes
-            </span>
-          )}
-          {downloadButtons}
+      </div>
+
+      <div ref={saveCardRef} className="card">
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold text-stone-900">Save and download</h2>
+            <p className="text-xs text-stone-500">Save all grades first before downloading the Excel file.</p>
+          </div>
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+            {dirty && (
+              <span className="self-start rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800 sm:self-auto">
+                Unsaved changes
+              </span>
+            )}
+            {downloadButtons}
+          </div>
         </div>
       </div>
 
@@ -563,16 +589,21 @@ export function GradesheetTable({
         )}
       </div>
 
-      <div className="sticky bottom-0 z-10 -mx-3 border-t border-stone-200 bg-[#f6f5f3]/95 px-3 py-3 backdrop-blur lg:hidden">
-        <div className="flex flex-col gap-2">
-          {dirty && (
-            <span className="self-start rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800">
+      {showFloatingSave && (
+        <div
+          data-floating-save
+          className="fixed inset-x-0 bottom-0 z-30 border-t border-stone-200 bg-white/95 px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-8px_24px_rgba(0,0,0,0.08)] backdrop-blur sm:px-4"
+        >
+          <div className="mx-auto flex max-w-7xl items-center justify-between gap-3">
+            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800">
               Unsaved changes
             </span>
-          )}
-          {downloadButtons}
+            <button type="submit" disabled={!weightsValid} className="btn-primary shrink-0">
+              Save all grades
+            </button>
+          </div>
         </div>
-      </div>
+      )}
     </ActionForm>
   );
 }
