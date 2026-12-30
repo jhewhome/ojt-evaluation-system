@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireStudent } from "@/lib/auth";
-import { findOrCreateHte, parseHteEval, parseStudentInternEval, parseSupervisorEval } from "@/lib/evaluations";
+import { parseHteEval, parseStudentInternEval, parseSupervisorEval, resolveHteForPlacement } from "@/lib/evaluations";
 import { assignHteForInternProgram } from "@/lib/hte-visibility";
 import { parseOptionalEmail } from "@/lib/validate";
 import { storeSigned } from "@/lib/signed";
@@ -28,7 +28,9 @@ export async function updateMyInternship(internId: string, fd: FormData): Promis
   if (!hteName) return { error: "Enter the name of your Host Training Establishment." };
   const supervisorEmail = parseOptionalEmail(opt(fd, "supervisorEmail"), "supervisor email");
   if ("error" in supervisorEmail) return { error: supervisorEmail.error };
-  const hteId = await findOrCreateHte(hteName);
+  const placed = await resolveHteForPlacement(hteName, intern.hteId);
+  if ("error" in placed) return { error: placed.error };
+  const hteId = placed.id;
   if (hteId) {
     const address = opt(fd, "hteAddress");
     const nature = opt(fd, "hteNature");
@@ -123,7 +125,9 @@ export async function submitHteEval(internId: string, fd: FormData): Promise<Act
   const hteAddress = opt(fd, "hteAddress");
   const hteNature = opt(fd, "hteNatureOfBusiness");
   if (hteName) {
-    const hteId = await findOrCreateHte(hteName);
+    const placed = await resolveHteForPlacement(hteName, intern.hteId);
+    if ("error" in placed) return { error: placed.error };
+    const hteId = placed.id;
     if (hteId) {
       await db.intern.update({ where: { id: internId }, data: { hteId } });
       if (hteAddress !== null || hteNature !== null) {

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireAdviser } from "@/lib/auth";
-import { formStatus, fullName, internInclude, supervisorLink } from "@/lib/data";
+import { formStatus, fullName, hasAllSignedCopies, internInclude, supervisorLink } from "@/lib/data";
 import { FORM_LABELS, SLUG_OF, type FormKey } from "@/lib/forms";
 import { CopyButton } from "@/components/client-widgets";
 import { PageHeader, Pill, StatusBadge } from "@/components/ui";
@@ -163,7 +163,7 @@ export default async function PreviewAsStudentPage({ params }: PageProps<"/advis
                   </li>
                 ))}
                 <li className="flex items-center gap-2">
-                  <span className={intern.portfolioSubmitted ? "text-emerald-600" : "text-stone-300"}>●</span>
+                  <span className={hasAllSignedCopies(intern) ? "text-emerald-600" : "text-stone-300"}>●</span>
                   Portfolio received by adviser
                 </li>
               </ul>

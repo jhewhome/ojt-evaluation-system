@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { requireStudent } from "@/lib/auth";
-import { formStatus, internInclude, supervisorLink } from "@/lib/data";
+import { formStatus, hasAllSignedCopies, internInclude, supervisorLink } from "@/lib/data";
 import { listVisibleHteNames } from "@/lib/hte-list";
 import { FORM_LABELS, SLUG_OF, type FormKey } from "@/lib/forms";
 import { sendMessageToAdviser, studentUploadSigned, updateMyInternship } from "@/app/actions/student";
@@ -203,7 +203,7 @@ export default async function StudentHome({ searchParams }: PageProps<"/student"
                       </li>
                     ))}
                     <li className="flex items-center gap-2">
-                      <span className={intern.portfolioSubmitted ? "text-emerald-600" : "text-stone-300"}>●</span>
+                      <span className={hasAllSignedCopies(intern) ? "text-emerald-600" : "text-stone-300"}>●</span>
                       Portfolio received by adviser
                     </li>
                   </ul>

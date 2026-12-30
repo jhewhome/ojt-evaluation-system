@@ -79,6 +79,9 @@ model Hte {
   moaValidity      String? // e.g. 3 years, or an expiry year such as 2026
   moaExpiry        DateTime?
   moaLink          String?
+  moaFileName      String?
+  moaStoredName    String?
+  moaMimeType      String?
   moaInactive      Boolean      @default(false) // adviser override: keep inactive even if the MOA is still valid
   interns          Intern[]
   programs         HteProgram[]

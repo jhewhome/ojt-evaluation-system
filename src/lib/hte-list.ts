@@ -30,6 +30,7 @@ export type HteListRow = {
   moaValidity: string | null;
   moaExpiry: Date | null;
   moaLink: string | null;
+  moaFileName: string | null;
   moaInactive: boolean;
   active: boolean;
 };
@@ -114,6 +115,7 @@ export async function loadHteList(filters: HteListFilters): Promise<HteListRow[]
         moaValidity: h.moaValidity,
         moaExpiry: h.moaExpiry,
         moaLink: h.moaLink,
+        moaFileName: h.moaFileName,
         moaInactive: h.moaInactive,
         active: hteIsActive(h),
         matchProgramNames: [...assigned.map((p) => p.program.name), ...extra.map((p) => p.program.name), ...internProgramNames],
@@ -179,6 +181,7 @@ export async function buildHteWorkbook(rows: HteListRow[], title: string) {
     { header: "Validity", key: "validity", width: 14 },
     { header: "Expiry date", key: "expiry", width: 16 },
     { header: "MOA link", key: "moaLink", width: 28 },
+    { header: "MOA PDF", key: "moaPdf", width: 12 },
   ];
   sheet.getRow(1).font = { bold: true };
   rows.forEach((h, i) => {
@@ -198,10 +201,11 @@ export async function buildHteWorkbook(rows: HteListRow[], title: string) {
       validity: h.moaValidity ?? "",
       expiry: formatMoaDate(h.moaExpiry),
       moaLink: h.moaLink ?? "",
+      moaPdf: h.moaFileName ? "Yes" : "No",
     });
   });
   sheet.insertRow(1, [title]);
-  sheet.mergeCells(1, 1, 1, 15);
+  sheet.mergeCells(1, 1, 1, 16);
   sheet.getRow(1).font = { bold: true, size: 14 };
   const buf = await wb.xlsx.writeBuffer();
   return Buffer.from(buf);

@@ -5,9 +5,10 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { hashPassword, newToken, requireAdviser } from "@/lib/auth";
 import { publicAppUrl, supervisorLink } from "@/lib/data";
-import { findOrCreateHte, parseHteEval, parseStudentInternEval, parseSupervisorEval } from "@/lib/evaluations";
+import { findHteByName, findOrCreateHte, parseHteEval, parseStudentInternEval, parseSupervisorEval, resolveHteForPlacement } from "@/lib/evaluations";
 import { ensureDefaultCatalog } from "@/lib/catalog";
 import {
+  hteInactiveReason,
   mergeMoaFields,
   moaFromForm,
   normalizeMoaStatus,
@@ -26,8 +27,8 @@ import {
 import { loginDetailsEmail } from "@/lib/mail";
 import { isSmtpConfigured, sendMail } from "@/lib/mailer";
 import { parseOptionalEmail } from "@/lib/validate";
-import { deleteUpload } from "@/lib/storage";
-import { storeSigned } from "@/lib/signed";
+import { deleteUpload, saveUpload } from "@/lib/storage";
+import { storeSigned, syncPortfolioFromSigned } from "@/lib/signed";
 import { parseStudentFile } from "@/lib/student-import";
 import type { FormKey } from "@/lib/forms";
 import type { ActionResult } from "@/components/action-form";
@@ -256,7 +257,12 @@ export async function updateIntern(internId: string, fd: FormData): Promise<Acti
   const supervisorEmail = parseOptionalEmail(opt(fd, "supervisorEmail"), "supervisor email");
   if ("error" in supervisorEmail) return { error: supervisorEmail.error };
   const hteName = str(fd, "hteName");
-  const hteId = hteName ? await findOrCreateHte(hteName) : null;
+  let hteId: string | null = null;
+  if (hteName) {
+    const placed = await resolveHteForPlacement(hteName, intern.hteId);
+    if ("error" in placed) return { error: placed.error };
+    hteId = placed.id;
+  }
   if (hteId) {
     const address = opt(fd, "hteAddress");
     const nature = opt(fd, "hteNature");
@@ -285,18 +291,11 @@ export async function updateIntern(internId: string, fd: FormData): Promise<Acti
         supervisorPosition: opt(fd, "supervisorPosition"),
         supervisorEmail: supervisorEmail.email,
         status: ["ONGOING", "COMPLETED", "DROPPED"].includes(str(fd, "status")) ? str(fd, "status") : intern.status,
-        portfolioSubmitted: fd.get("portfolioSubmitted") === "on",
       },
     }),
   ]);
   revalidatePath(`/adviser/interns/${internId}`);
   return { ok: "Saved." };
-}
-
-export async function setPortfolio(internId: string, submitted: boolean): Promise<ActionResult> {
-  await ownedIntern(internId);
-  await db.intern.update({ where: { id: internId }, data: { portfolioSubmitted: submitted } });
-  revalidatePath("/adviser", "layout");
 }
 
 export async function saveSectionGrades(sectionId: string, fd: FormData): Promise<ActionResult> {
@@ -481,7 +480,9 @@ export async function adviserSaveHteEval(internId: string, fd: FormData): Promis
     await db.hteEvaluation.upsert({ where: { internId }, create: { internId, ...data }, update: data });
     const hteAddress = opt(fd, "hteAddress");
     const hteNature = opt(fd, "hteNatureOfBusiness");
-    const hteId = await findOrCreateHte(hteName);
+    const placed = await resolveHteForPlacement(hteName, intern.hteId);
+    if ("error" in placed) return { error: placed.error };
+    const hteId = placed.id;
     if (hteId) {
       await db.intern.update({ where: { id: internId }, data: { hteId } });
       if (hteAddress !== null || hteNature !== null) {
@@ -638,23 +639,56 @@ export async function adviserDeleteSigned(uploadId: string): Promise<ActionResul
   if (!upload || upload.intern.section.ownerId !== user.id) return { error: "File not found." };
   await db.signedUpload.delete({ where: { id: uploadId } });
   await deleteUpload(upload.storedName);
+  await syncPortfolioFromSigned(upload.internId);
   revalidatePath(`/adviser/interns/${upload.internId}`);
+  revalidatePath("/student");
   return { ok: "Signed copy removed." };
 }
 
 /* ---------- HTE directory ---------- */
 
-/** Adds one HTE by hand. Names that match an existing HTE (ignoring case and spacing) are not duplicated. */
+function moaPdfFromForm(fd: FormData) {
+  const file = fd.get("moaPdf");
+  if (!(file instanceof File) || file.size === 0) return null;
+  const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+  if (!isPdf) throw new Error("Upload the MOA as a PDF file.");
+  if (file.size > 10 * 1024 * 1024) throw new Error("The MOA PDF is larger than 10 MB.");
+  return file;
+}
+
+async function storeMoaPdf(hteId: string, file: File) {
+  const storedName = await saveUpload(file);
+  const current = await db.hte.findUnique({ where: { id: hteId }, select: { moaStoredName: true } });
+  await db.hte.update({
+    where: { id: hteId },
+    data: { moaFileName: file.name, moaStoredName: storedName, moaMimeType: "application/pdf" },
+  });
+  if (current?.moaStoredName && current.moaStoredName !== storedName) await deleteUpload(current.moaStoredName);
+}
+
+/** Adds one HTE by hand. A new HTE needs an active MOA and the MOA PDF. */
 export async function createHte(fd: FormData): Promise<ActionResult> {
   await requireAdviser();
   const name = str(fd, "name").replace(/\s+/g, " ");
   if (!name) return { error: "The HTE name is required." };
+  const moa = moaFromForm(fd);
+  let pdf: File | null;
+  try {
+    pdf = moaPdfFromForm(fd);
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
   const beforeCount = await db.hte.count();
+  const known = await findHteByName(name);
+  if (!known) {
+    const reason = hteInactiveReason(moa);
+    if (reason) return { error: `${reason} A new HTE can be added only with an active MOA.` };
+    if (!pdf) return { error: "Upload the MOA PDF before adding this HTE." };
+  }
   const existing = await findOrCreateHte(name);
   if (!existing) return { error: "The HTE name is required." };
   const isNew = (await db.hte.count()) > beforeCount;
   const hte = await db.hte.findUnique({ where: { id: existing } });
-  const moa = moaFromForm(fd);
   if (hte) {
     await db.hte.update({
       where: { id: existing },
@@ -665,6 +699,14 @@ export async function createHte(fd: FormData): Promise<ActionResult> {
         moaInactive: isNew ? moa.moaInactive : hte.moaInactive || moa.moaInactive,
       },
     });
+  }
+  if (pdf) {
+    try {
+      await storeMoaPdf(existing, pdf);
+    } catch (e) {
+      if (isNew) await db.hte.delete({ where: { id: existing } });
+      return { error: (e as Error).message };
+    }
   }
   try {
     if (isNew) await saveHteVisibility(existing, fd);
@@ -798,10 +840,20 @@ async function copyMoaToTarget(fromId: string, toId: string) {
   ]);
   if (!from || !to) return;
   const merged = mergeMoaFields(to, from);
+  const takeFile = !to.moaStoredName && from.moaStoredName;
   await db.hte.update({
     where: { id: toId },
-    data: { ...merged, moaInactive: to.moaInactive || from.moaInactive },
+    data: {
+      ...merged,
+      moaInactive: to.moaInactive || from.moaInactive,
+      ...(takeFile
+        ? { moaFileName: from.moaFileName, moaStoredName: from.moaStoredName, moaMimeType: from.moaMimeType }
+        : {}),
+    },
   });
+  if (from.moaStoredName && from.moaStoredName !== (takeFile ? from.moaStoredName : to.moaStoredName)) {
+    await deleteUpload(from.moaStoredName);
+  }
 }
 
 export async function importHtes(fd: FormData): Promise<ActionResult> {
@@ -931,10 +983,23 @@ export async function updateHte(hteId: string, fd: FormData): Promise<ActionResu
   if (!name) return { error: "The HTE name is required." };
   const clash = await db.hte.findFirst({ where: { name, NOT: { id: hteId } } });
   if (clash) return { error: "Another HTE already uses that name. Use “Merge into” instead." };
+  let pdf: File | null;
+  try {
+    pdf = moaPdfFromForm(fd);
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
   await db.hte.update({
     where: { id: hteId },
     data: { name, address: opt(fd, "address"), natureOfBusiness: opt(fd, "natureOfBusiness"), ...moaFromForm(fd) },
   });
+  if (pdf) {
+    try {
+      await storeMoaPdf(hteId, pdf);
+    } catch (e) {
+      return { error: (e as Error).message };
+    }
+  }
   try {
     await saveHteVisibility(hteId, fd);
   } catch (e) {

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireAdviser } from "@/lib/auth";
-import { formStatus, getIntern, listName, publicAppUrl, supervisorLink } from "@/lib/data";
+import { formStatus, getIntern, hasAllSignedCopies, listName, publicAppUrl, supervisorLink } from "@/lib/data";
 import { listVisibleHteNames } from "@/lib/hte-list";
 import { FORM_LABELS, SLUG_OF, type FormKey } from "@/lib/forms";
 import { loginDetailsEmail, mailto, studentNotice } from "@/lib/mail";
@@ -86,7 +86,7 @@ export default async function InternPage({ params }: PageProps<"/adviser/interns
             {intern.status !== "COMPLETED" && (
               <Pill tone={intern.status === "DROPPED" ? "red" : "amber"}>{intern.status === "DROPPED" ? "Dropped" : "On-going OJT"}</Pill>
             )}
-            {intern.portfolioSubmitted ? <Pill tone="emerald">Portfolio submitted</Pill> : <Pill>Portfolio pending</Pill>}
+            {hasAllSignedCopies(intern) ? <Pill tone="emerald">Portfolio received</Pill> : <Pill>Portfolio pending</Pill>}
           </>
         }
       />
@@ -315,10 +315,10 @@ export default async function InternPage({ params }: PageProps<"/adviser/interns
                     <option value="DROPPED">Dropped</option>
                   </select>
                 </div>
-                <label className="mt-6 flex items-center gap-2 text-sm">
-                  <input type="checkbox" name="portfolioSubmitted" defaultChecked={intern.portfolioSubmitted} className="h-4 w-4 accent-[#7b1113]" />
-                  Portfolio submitted
-                </label>
+                <div className="mt-6 text-sm text-stone-600">
+                  Portfolio {hasAllSignedCopies(intern) ? "received" : "pending"}
+                  <p className="hint">Checked automatically when all 3 signed evaluation copies are uploaded.</p>
+                </div>
               </div>
               <button className="btn-primary">Save details</button>
             </ActionForm>

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { AppHeader } from "@/components/app-header";
 import type { FormStatus } from "@/lib/data";
 
 const STATUS_STYLE: Record<FormStatus, { label: string; className: string }> = {
@@ -71,60 +72,14 @@ export function AppShell({
 }) {
   return (
     <div className="flex min-h-full flex-1 flex-col">
-      <header className="bg-brand text-white shadow">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 gap-y-2 px-3 py-3 sm:px-4 md:gap-x-6">
-          <Link href="/" className="flex min-w-0 items-center gap-2.5">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/ojt-logo.png" alt="" className="h-9 w-9 shrink-0 rounded-md sm:h-10 sm:w-10" />
-            <span className="min-w-0 leading-tight">
-              <span className="block truncate text-sm font-semibold">OJT Evaluation System</span>
-              <span className="block truncate text-xs text-white/75">PUP Institute of Technology</span>
-            </span>
-          </Link>
-          <nav className="order-3 flex w-full flex-wrap gap-1 md:order-none md:w-auto">
-            {nav.map((n) => (
-              <Link key={n.href} href={n.href} className="rounded-md px-3 py-1.5 text-sm text-white/90 hover:bg-white/10">
-                {n.label}
-              </Link>
-            ))}
-          </nav>
-          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 text-sm md:gap-3">
-            {submissionsHref && (
-              <Link
-                href={submissionsHref}
-                className="flex items-center gap-1.5 rounded-md bg-white/10 px-2.5 py-1 text-xs font-medium text-white hover:bg-white/20"
-              >
-                <span>Evaluations</span>
-                {newEvaluations > 0 && (
-                  <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[11px] font-bold leading-none text-stone-900">
-                    {newEvaluations}
-                  </span>
-                )}
-              </Link>
-            )}
-            {messagesHref && (
-              <Link
-                href={messagesHref}
-                className="flex items-center gap-1.5 rounded-md bg-white/10 px-2.5 py-1 text-xs font-medium text-white hover:bg-white/20"
-              >
-                <span>Messages</span>
-                {unreadMessages > 0 && (
-                  <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[11px] font-bold leading-none text-stone-900">
-                    {unreadMessages}
-                  </span>
-                )}
-              </Link>
-            )}
-            <Link href="/account" className="max-w-[11rem] truncate text-white/90 hover:underline sm:max-w-none">
-              {user.firstName} {user.lastName}
-              <span className="ml-1 hidden text-white/60 sm:inline">({user.role === "ADVISER" ? "Adviser" : "Student"})</span>
-            </Link>
-            <form action="/logout" method="post" className="shrink-0">
-              <button className="rounded-md border border-white/30 px-2.5 py-1 text-xs hover:bg-white/10">Log out</button>
-            </form>
-          </div>
-        </div>
-      </header>
+      <AppHeader
+        user={user}
+        nav={nav}
+        unreadMessages={unreadMessages}
+        messagesHref={messagesHref}
+        newEvaluations={newEvaluations}
+        submissionsHref={submissionsHref}
+      />
       <main className="mx-auto w-full min-w-0 max-w-7xl flex-1 px-3 py-5 sm:px-4 sm:py-8">{children}</main>
     </div>
   );

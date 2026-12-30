@@ -2,6 +2,7 @@ import "server-only";
 import { HTE_ITEMS, STUDENT_INTERN_ITEMS, TRAINING_SUPERVISOR_COUNT } from "./forms";
 import { db } from "./db";
 import { isValidEmail } from "./validate";
+import { hteInactiveReason } from "./hte-moa";
 
 const str = (fd: FormData, key: string) => String(fd.get(key) ?? "").trim();
 
@@ -104,13 +105,35 @@ function normalizeName(name: string) {
   return name.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
-/** Finds an HTE by name ignoring case and punctuation, creating it if none matches. */
-export async function findOrCreateHte(name: string) {
+export async function findHteByName(name: string) {
   const clean = name.replace(/\s+/g, " ").trim();
   if (!clean) return null;
   const key = normalizeName(clean);
-  const all = await db.hte.findMany({ select: { id: true, name: true } });
-  const match = all.find((h) => normalizeName(h.name) === key);
-  if (match) return match.id;
+  const all = await db.hte.findMany();
+  return all.find((h) => normalizeName(h.name) === key) ?? null;
+}
+
+/** Finds an HTE by name ignoring case and punctuation, creating it if none matches. */
+export async function findOrCreateHte(name: string) {
+  const existing = await findHteByName(name);
+  if (existing) return existing.id;
+  const clean = name.replace(/\s+/g, " ").trim();
+  if (!clean) return null;
   return (await db.hte.create({ data: { name: clean } })).id;
+}
+
+/**
+ * Resolves an HTE for intern placement. New companies must be added in the HTE Directory
+ * with an active MOA. An intern may keep their current HTE even if that MOA later expires.
+ */
+export async function resolveHteForPlacement(name: string, currentHteId?: string | null) {
+  const match = await findHteByName(name);
+  if (!match) {
+    return { error: "This HTE is not in the directory. Ask the internship adviser to add it with an active MOA and the MOA PDF." };
+  }
+  if (match.id !== currentHteId) {
+    const reason = hteInactiveReason(match);
+    if (reason) return { error: `${reason} It cannot accept interns until the MOA is active.` };
+  }
+  return { id: match.id };
 }

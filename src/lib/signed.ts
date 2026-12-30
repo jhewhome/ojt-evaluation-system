@@ -49,6 +49,16 @@ export async function storeSigned(internId: string, form: FormKey, fd: FormData)
     update: { fileName: file.name, storedName, mimeType: file.type, size: file.size, uploadedAt: new Date() },
   });
   if (previous) await deleteUpload(previous.storedName);
+  await syncPortfolioFromSigned(internId);
   revalidatePath("/", "layout");
   return { ok: "Signed copy uploaded." };
+}
+
+/** Portfolio received is automatic: checked only when all 3 signed copies are present. */
+export async function syncPortfolioFromSigned(internId: string) {
+  const uploads = await db.signedUpload.findMany({ where: { internId }, select: { form: true } });
+  const received = (["STUDENT_INTERN", "TRAINING_SUPERVISOR", "HTE"] as FormKey[]).every((form) =>
+    uploads.some((upload) => upload.form === form),
+  );
+  await db.intern.update({ where: { id: internId }, data: { portfolioSubmitted: received } });
 }

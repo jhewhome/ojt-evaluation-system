@@ -98,11 +98,16 @@ export function startOfToday() {
 
 /** Active when the MOA is notarized, not marked inactive, and not past expiry. */
 export function hteIsActive(hte: MoaFields, today = startOfToday()) {
-  if (hte.moaInactive) return false;
-  if (hte.moaStatus === "WITHOUT_MOA") return false;
-  if (!hte.dateNotarized) return false;
-  if (hte.moaExpiry && hte.moaExpiry < today) return false;
-  return true;
+  return !hteInactiveReason(hte, today);
+}
+
+export function hteInactiveReason(hte: MoaFields, today = startOfToday()) {
+  if (hte.moaInactive) return "This HTE is marked inactive.";
+  if (hte.moaStatus === "WITHOUT_MOA") return "This HTE has no MOA.";
+  if (hte.moaStatus === "ON_PROCESS") return "This HTE’s MOA is still on process.";
+  if (!hte.dateNotarized) return "This HTE has no MOA Date Notarized.";
+  if (hte.moaExpiry && hte.moaExpiry < today) return "This HTE’s MOA has expired.";
+  return null;
 }
 
 export function moaStatusLabel(status: string | null | undefined) {

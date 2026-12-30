@@ -22,7 +22,7 @@ function CourseChecks({
             <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-stone-500">
               {college.shortName} — {college.name}
             </p>
-            <div className="grid gap-1.5 sm:grid-cols-2">
+            <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
               {collegePrograms.map((p) => (
                 <label key={`${name}-${p.id}`} className="flex items-start gap-2 text-sm text-stone-700">
                   <input type="checkbox" name={name} value={p.id} defaultChecked={selected.has(p.id)} className="mt-0.5" />
@@ -86,7 +86,7 @@ export function HteVisibilityFields({
       <div>
         <p className="text-sm font-medium text-stone-800">Also visible for other departments</p>
         <p className="hint">A department can see this HTE even when it is assigned to a course in another college.</p>
-        <div className="mt-1.5 grid max-h-48 gap-1.5 overflow-y-auto sm:grid-cols-2">
+        <div className="mt-1.5 grid max-h-48 gap-1.5 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
           {colleges.map((c) => (
             <label key={c.id} className="flex items-start gap-2 text-sm text-stone-700">
               <input

@@ -44,11 +44,15 @@ export function formStatus(intern: FullIntern, form: FormKey): FormStatus {
   return submitted ? "SUBMITTED" : "NOT_STARTED";
 }
 
+const SIGNED_FORMS: FormKey[] = ["STUDENT_INTERN", "TRAINING_SUPERVISOR", "HTE"];
+
+/** Portfolio is received once all 3 signed evaluation copies are uploaded. */
+export function hasAllSignedCopies(intern: { uploads: { form: string }[] }) {
+  return SIGNED_FORMS.every((form) => intern.uploads.some((u) => u.form === form));
+}
+
 export function isCleared(intern: FullIntern) {
-  return (
-    intern.portfolioSubmitted &&
-    (["STUDENT_INTERN", "TRAINING_SUPERVISOR", "HTE"] as FormKey[]).every((f) => formStatus(intern, f) === "SIGNED")
-  );
+  return hasAllSignedCopies(intern);
 }
 
 export function appUrl() {

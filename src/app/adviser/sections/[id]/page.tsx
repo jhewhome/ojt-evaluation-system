@@ -3,11 +3,11 @@ import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireAdviser } from "@/lib/auth";
 import { getProgramGroups } from "@/lib/catalog";
-import { formStatus, internInclude, isCleared, listName } from "@/lib/data";
+import { formStatus, hasAllSignedCopies, internInclude, isCleared, listName } from "@/lib/data";
 import { FORM_SHORT, SLUG_OF, type FormKey } from "@/lib/forms";
-import { addStudent, bulkAddStudents, deleteSection, importStudentsFile, sendAllSectionLoginEmails, setPortfolio, updateSection } from "@/app/actions/adviser";
+import { addStudent, bulkAddStudents, deleteSection, importStudentsFile, sendAllSectionLoginEmails, updateSection } from "@/app/actions/adviser";
 import { ActionForm } from "@/components/action-form";
-import { ActionButton, CheckboxAction } from "@/components/action-button";
+import { ActionButton } from "@/components/action-button";
 import { SectionFields } from "@/components/section-fields";
 import { PageHeader, Pill, StatusBadge } from "@/components/ui";
 
@@ -40,7 +40,7 @@ export default async function SectionPage({ params, searchParams }: PageProps<"/
     submitted: interns.filter((i) => formStatus(i, f) !== "NOT_STARTED").length,
     signed: interns.filter((i) => formStatus(i, f) === "SIGNED").length,
   }));
-  const portfolios = interns.filter((i) => i.portfolioSubmitted).length;
+  const portfolios = interns.filter(hasAllSignedCopies).length;
   const cleared = interns.filter(isCleared).length;
   const pendingEmailCount = interns.filter((i) => (i.user.tempPassword || i.user.mustChangePassword) && i.user.email).length;
 
@@ -135,6 +135,7 @@ export default async function SectionPage({ params, searchParams }: PageProps<"/
             {portfolios}
             <span className="text-sm font-normal text-stone-500"> / {interns.length}</span>
           </div>
+          <div className="text-xs text-stone-500">Auto-checked when all 3 signed copies are uploaded</div>
         </div>
         <div className="card py-4">
           <div className="text-xs font-medium tracking-wide text-stone-500 uppercase">Fully cleared</div>
@@ -142,7 +143,7 @@ export default async function SectionPage({ params, searchParams }: PageProps<"/
             {cleared}
             <span className="text-sm font-normal text-stone-500"> / {interns.length}</span>
           </div>
-          <div className="text-xs text-stone-500">3 signed copies + portfolio</div>
+          <div className="text-xs text-stone-500">All 3 signed copies uploaded</div>
         </div>
       </div>
 
@@ -228,7 +229,11 @@ export default async function SectionPage({ params, searchParams }: PageProps<"/
                   )}
                 </td>
                 <td>
-                  <CheckboxAction checked={intern.portfolioSubmitted} action={setPortfolio.bind(null, intern.id)} label="Submitted" />
+                  {hasAllSignedCopies(intern) ? (
+                    <Pill tone="emerald">Received</Pill>
+                  ) : (
+                    <span className="text-xs text-stone-500">Pending</span>
+                  )}
                 </td>
               </tr>
               );
