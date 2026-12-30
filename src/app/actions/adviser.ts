@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { hashPassword, newToken, requireAdviser } from "@/lib/auth";
-import { publicAppUrl, supervisorLink } from "@/lib/data";
+import { EVALUATIONS_LOCKED_MESSAGE, internEvaluationsReady, publicAppUrl, supervisorLink } from "@/lib/data";
 import { findHteByName, findOrCreateHte, parseHteEval, parseStudentInternEval, parseSupervisorEval, resolveHteForPlacement } from "@/lib/evaluations";
 import { ensureDefaultCatalog } from "@/lib/catalog";
 import {
@@ -30,6 +30,7 @@ import { parseOptionalEmail } from "@/lib/validate";
 import { deleteUpload, saveUpload } from "@/lib/storage";
 import { storeSigned, syncPortfolioFromSigned } from "@/lib/signed";
 import { parseStudentFile } from "@/lib/student-import";
+import { formatOptionalPersonName, formatPersonName, needsPersonNameFormat } from "@/lib/person-name";
 import type { FormKey } from "@/lib/forms";
 import type { ActionResult } from "@/components/action-form";
 
@@ -122,6 +123,9 @@ async function enrollStudent(sectionId: string, s: NewStudent) {
   const emailCheck = parseOptionalEmail(s.email, "student email");
   if ("error" in emailCheck) throw new Error(emailCheck.error);
   s.email = emailCheck.email;
+  s.firstName = formatPersonName(s.firstName);
+  s.lastName = formatPersonName(s.lastName);
+  s.middleName = formatOptionalPersonName(s.middleName);
   const username = s.studentNumber.toUpperCase();
   let user = await db.user.findUnique({ where: { username } });
   let created = false;
@@ -143,6 +147,21 @@ async function enrollStudent(sectionId: string, s: NewStudent) {
       },
     });
     created = true;
+  } else if (
+    needsPersonNameFormat(user.firstName) ||
+    needsPersonNameFormat(user.lastName) ||
+    (user.middleName ? needsPersonNameFormat(user.middleName) : false) ||
+    (user.email && user.email !== user.email.toLowerCase())
+  ) {
+    user = await db.user.update({
+      where: { id: user.id },
+      data: {
+        firstName: formatPersonName(user.firstName),
+        lastName: formatPersonName(user.lastName),
+        middleName: formatOptionalPersonName(user.middleName),
+        email: user.email ? user.email.toLowerCase() : user.email,
+      },
+    });
   }
   const existing = await db.intern.findUnique({ where: { sectionId_userId: { sectionId, userId: user.id } } });
   if (existing) return { created, enrolled: false, tempPassword };
@@ -249,8 +268,8 @@ export async function importStudentsFile(sectionId: string, fd: FormData): Promi
 
 export async function updateIntern(internId: string, fd: FormData): Promise<ActionResult> {
   const intern = await ownedIntern(internId);
-  const lastName = str(fd, "lastName");
-  const firstName = str(fd, "firstName");
+  const lastName = formatPersonName(str(fd, "lastName"));
+  const firstName = formatPersonName(str(fd, "firstName"));
   if (!lastName || !firstName) return { error: "First name and last name are required." };
   const studentEmail = parseOptionalEmail(opt(fd, "email"), "student email");
   if ("error" in studentEmail) return { error: studentEmail.error };
@@ -278,7 +297,7 @@ export async function updateIntern(internId: string, fd: FormData): Promise<Acti
       data: {
         lastName,
         firstName,
-        middleName: opt(fd, "middleName"),
+        middleName: formatOptionalPersonName(opt(fd, "middleName")),
         email: studentEmail.email,
       },
     }),
@@ -286,6 +305,7 @@ export async function updateIntern(internId: string, fd: FormData): Promise<Acti
       where: { id: internId },
       data: {
         hteId,
+        ...(hteId ? { hteNotPlacedYet: false, hteNotPlacedAt: null } : {}),
         jobDescription: opt(fd, "jobDescription"),
         supervisorName: opt(fd, "supervisorName"),
         supervisorPosition: opt(fd, "supervisorPosition"),
@@ -366,6 +386,7 @@ export async function sendMessageToStudent(internId: string, fd: FormData): Prom
 
 export async function sendSupervisorLinkToStudent(internId: string): Promise<ActionResult> {
   const intern = await ownedIntern(internId);
+  if (!internEvaluationsReady(intern)) return { error: EVALUATIONS_LOCKED_MESSAGE };
   const link = supervisorLink(intern);
   const body = `Hi ${intern.user.firstName}, you may now send this evaluation link to your Training Supervisor so they can accomplish your Evaluation Instrument for Student-Intern (no login required):\n\n${link}\n\nOnce submitted, download and print the PDF, have it signed, and upload the signed copy here.`;
   await db.$transaction([
@@ -484,7 +505,7 @@ export async function adviserSaveHteEval(internId: string, fd: FormData): Promis
     if ("error" in placed) return { error: placed.error };
     const hteId = placed.id;
     if (hteId) {
-      await db.intern.update({ where: { id: internId }, data: { hteId } });
+      await db.intern.update({ where: { id: internId }, data: { hteId, hteNotPlacedYet: false, hteNotPlacedAt: null } });
       if (hteAddress !== null || hteNature !== null) {
         await db.hte.update({
           where: { id: hteId },

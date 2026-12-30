@@ -1,11 +1,13 @@
 import "server-only";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { requireStudent } from "./auth";
-import { getIntern } from "./data";
+import { getIntern, internEvaluationsReady, internNeedsHteConfirm } from "./data";
 
 export async function getMyIntern(internId: string) {
   const user = await requireStudent();
   const intern = await getIntern(internId);
   if (!intern || intern.userId !== user.id) notFound();
+  if (internNeedsHteConfirm(intern)) redirect("/student/confirm-hte");
+  if (!internEvaluationsReady(intern)) redirect("/student");
   return intern;
 }

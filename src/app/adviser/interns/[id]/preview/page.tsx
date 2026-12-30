@@ -2,10 +2,10 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireAdviser } from "@/lib/auth";
-import { formStatus, fullName, hasAllSignedCopies, internInclude, supervisorLink } from "@/lib/data";
+import { EVALUATIONS_LOCKED_MESSAGE, formStatus, fullName, hasAllSignedCopies, internEvaluationsReady, internInclude, supervisorLink } from "@/lib/data";
 import { FORM_LABELS, SLUG_OF, type FormKey } from "@/lib/forms";
 import { CopyButton } from "@/components/client-widgets";
-import { PageHeader, Pill, StatusBadge } from "@/components/ui";
+import { PageHeader, Pill, StatusBadge, StudentDashboardIntro } from "@/components/ui";
 
 const FORMS: FormKey[] = ["STUDENT_INTERN", "TRAINING_SUPERVISOR", "HTE"];
 const WHO_FILLS: Record<FormKey, string> = {
@@ -22,6 +22,7 @@ export default async function PreviewAsStudentPage({ params }: PageProps<"/advis
 
   const student = fullName(intern.user);
   const needsDetails = !intern.hte || !intern.supervisorName || !intern.supervisorEmail;
+  const evalsOpen = internEvaluationsReady(intern);
 
   return (
     <>
@@ -34,10 +35,8 @@ export default async function PreviewAsStudentPage({ params }: PageProps<"/advis
         </Link>
       </div>
 
-      <PageHeader
-        title={`Hi, ${intern.user.firstName}!`}
-        subtitle="Fill out your evaluations, download the PDFs to print, and upload the signed copies."
-      />
+      <PageHeader title={`Hi, ${intern.user.firstName}!`} />
+      <StudentDashboardIntro studentNumber={intern.user.username} />
 
       {intern.user.mustChangePassword && (
         <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
@@ -52,11 +51,16 @@ export default async function PreviewAsStudentPage({ params }: PageProps<"/advis
 
         <div className="grid gap-6 lg:grid-cols-5">
           <div className="space-y-4 lg:col-span-3">
+            {!evalsOpen && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                {EVALUATIONS_LOCKED_MESSAGE} The supervisor link cannot be copied until then.
+              </div>
+            )}
             {FORMS.map((form) => {
               const status = formStatus(intern, form);
               const upload = intern.uploads.find((u) => u.form === form);
               const pdf = `/api/pdf/${intern.id}/${SLUG_OF[form]}`;
-              const canEdit = (form !== "STUDENT_INTERN" || intern.section.allowStudentSelfEncode) && status !== "SIGNED";
+              const canEdit = evalsOpen && (form !== "STUDENT_INTERN" || intern.section.allowStudentSelfEncode) && status !== "SIGNED";
               return (
                 <div key={form} className="card">
                   <div className="flex flex-wrap items-start justify-between gap-2">
@@ -87,12 +91,15 @@ export default async function PreviewAsStudentPage({ params }: PageProps<"/advis
                         </a>
                       </>
                     )}
-                    {form === "STUDENT_INTERN" && !intern.section.allowStudentSelfEncode && status === "NOT_STARTED" && (
+                    {!evalsOpen && status === "NOT_STARTED" && (
+                      <span className="text-sm text-stone-500">Waiting for the HTE to be selected.</span>
+                    )}
+                    {evalsOpen && form === "STUDENT_INTERN" && !intern.section.allowStudentSelfEncode && status === "NOT_STARTED" && (
                       <span className="text-sm text-stone-500">Waiting for your training supervisor to submit.</span>
                     )}
                   </div>
 
-                  {form === "STUDENT_INTERN" && !upload && (intern.supervisorEditable || status === "NOT_STARTED") && (
+                  {evalsOpen && form === "STUDENT_INTERN" && !upload && (intern.supervisorEditable || status === "NOT_STARTED") && (
                     <div className="mt-4 rounded-lg border border-stone-200 bg-stone-50 p-3">
                       <p className="text-sm font-medium text-stone-800">Link for your training supervisor</p>
                       <p className="mt-1 text-xs text-stone-600">

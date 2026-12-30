@@ -1,7 +1,9 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireStudent } from "@/lib/auth";
-import { formStatus, hasAllSignedCopies, internInclude, supervisorLink } from "@/lib/data";
+import { EVALUATIONS_LOCKED_MESSAGE, formStatus, hasAllSignedCopies, internEvaluationsReady, internInclude, internNeedsHteConfirm, supervisorLink } from "@/lib/data";
+import { formatMoaDate, hteInactiveReason, hteIsActive } from "@/lib/hte-moa";
 import { listVisibleHteNames } from "@/lib/hte-list";
 import { FORM_LABELS, SLUG_OF, type FormKey } from "@/lib/forms";
 import { sendMessageToAdviser, studentUploadSigned, updateMyInternship } from "@/app/actions/student";
@@ -10,7 +12,7 @@ import { InternshipFields } from "@/components/internship-fields";
 import { MessageThread } from "@/components/message-thread";
 import { CopyButton } from "@/components/client-widgets";
 import { SignedUploadForm } from "@/components/signed-upload";
-import { PageHeader, Pill, StatusBadge } from "@/components/ui";
+import { PageHeader, Pill, StatusBadge, StudentDashboardIntro } from "@/components/ui";
 
 const FORMS: FormKey[] = ["STUDENT_INTERN", "TRAINING_SUPERVISOR", "HTE"];
 
@@ -28,6 +30,7 @@ export default async function StudentHome({ searchParams }: PageProps<"/student"
     include: { ...internInclude, messages: { orderBy: { createdAt: "asc" } } },
     orderBy: { createdAt: "desc" },
   });
+  if (interns.some(internNeedsHteConfirm)) redirect("/student/confirm-hte");
   const unreadInternIds = interns
     .filter((i) => i.messages.some((m) => m.fromRole === "ADVISER" && !m.readAt))
     .map((i) => i.id);
@@ -36,6 +39,14 @@ export default async function StudentHome({ searchParams }: PageProps<"/student"
       where: { internId: { in: unreadInternIds }, fromRole: "ADVISER", readAt: null },
       data: { readAt: new Date() },
     });
+  }
+  const newSupervisorEval = interns.some(
+    (intern) =>
+      intern.studentInternEval &&
+      (!intern.studentSeenAt || intern.studentInternEval.submittedAt > intern.studentSeenAt || intern.studentInternEval.updatedAt > intern.studentSeenAt),
+  );
+  if (interns.length) {
+    await db.intern.updateMany({ where: { userId: user.id }, data: { studentSeenAt: new Date() } });
   }
   const hteNamesByIntern = Object.fromEntries(
     await Promise.all(
@@ -52,10 +63,8 @@ export default async function StudentHome({ searchParams }: PageProps<"/student"
 
   return (
     <>
-      <PageHeader
-        title={`Hi, ${user.firstName}!`}
-        subtitle={`Student No. ${user.username} · Fill out your evaluations, download the PDFs to print, and upload the signed copies.`}
-      />
+      <PageHeader title={`Hi, ${user.firstName}!`} />
+      <StudentDashboardIntro studentNumber={user.username} />
 
       {user.mustChangePassword && (
         <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
@@ -68,7 +77,19 @@ export default async function StudentHome({ searchParams }: PageProps<"/student"
       )}
       {saved && (
         <div className="mb-6 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
-          Evaluation saved. You can now download the PDF and print it.
+          {saved === "hte-moa"
+            ? "HTE and MOA saved. Your adviser can now compare the uploaded PDF with the directory."
+            : "Evaluation saved. You can now download the PDF and print it."}
+        </div>
+      )}
+      {unreadInternIds.length > 0 && (
+        <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          Your adviser sent you a new message. Open Messages below to read and reply.
+        </div>
+      )}
+      {newSupervisorEval && (
+        <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          Your training supervisor submitted the Student-Intern evaluation. Download the PDF, print it, and upload the signed copy.
         </div>
       )}
       {interns.length === 0 && (
@@ -77,6 +98,8 @@ export default async function StudentHome({ searchParams }: PageProps<"/student"
 
       {interns.map((intern) => {
         const needsDetails = !intern.hte || !intern.supervisorName || !intern.supervisorEmail;
+        const moaReason = intern.hte ? hteInactiveReason(intern.hte) : null;
+        const evalsOpen = internEvaluationsReady(intern);
         return (
           <section key={intern.id} className="mb-10">
             <h2 className="mb-3 text-lg font-semibold">
@@ -85,11 +108,16 @@ export default async function StudentHome({ searchParams }: PageProps<"/student"
 
             <div className="grid gap-6 lg:grid-cols-5">
               <div className="space-y-4 lg:col-span-3">
+                {!evalsOpen && (
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                    {EVALUATIONS_LOCKED_MESSAGE} Choose your HTE in Internship details first. The supervisor link cannot be copied until then.
+                  </div>
+                )}
                 {FORMS.map((form) => {
                   const status = formStatus(intern, form);
                   const upload = intern.uploads.find((u) => u.form === form);
                   const pdf = `/api/pdf/${intern.id}/${SLUG_OF[form]}`;
-                  const canEdit = (form !== "STUDENT_INTERN" || intern.section.allowStudentSelfEncode) && status !== "SIGNED";
+                  const canEdit = evalsOpen && (form !== "STUDENT_INTERN" || intern.section.allowStudentSelfEncode) && status !== "SIGNED";
                   return (
                     <div key={form} className="card">
                       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -120,12 +148,15 @@ export default async function StudentHome({ searchParams }: PageProps<"/student"
                             </a>
                           </>
                         )}
-                        {form === "STUDENT_INTERN" && !intern.section.allowStudentSelfEncode && status === "NOT_STARTED" && (
+                        {!evalsOpen && status === "NOT_STARTED" && (
+                          <span className="text-sm text-stone-500">Waiting for your HTE to be selected.</span>
+                        )}
+                        {evalsOpen && form === "STUDENT_INTERN" && !intern.section.allowStudentSelfEncode && status === "NOT_STARTED" && (
                           <span className="text-sm text-stone-500">Waiting for your training supervisor to submit.</span>
                         )}
                       </div>
 
-                      {form === "STUDENT_INTERN" && !upload && (intern.supervisorEditable || status === "NOT_STARTED") && (
+                      {evalsOpen && form === "STUDENT_INTERN" && !upload && (intern.supervisorEditable || status === "NOT_STARTED") && (
                         <div className="mt-4 rounded-lg border border-stone-200 bg-stone-50 p-3">
                           <p className="text-sm font-medium text-stone-800">Link for your training supervisor</p>
                           <p className="mt-1 text-xs text-stone-600">
@@ -140,7 +171,7 @@ export default async function StudentHome({ searchParams }: PageProps<"/student"
                         </div>
                       )}
 
-                      {status !== "NOT_STARTED" && (
+                      {evalsOpen && status !== "NOT_STARTED" && (
                         <div className="mt-4 rounded-lg bg-stone-50 p-3 text-sm">
                           {upload ? (
                             <p>
@@ -175,8 +206,29 @@ export default async function StudentHome({ searchParams }: PageProps<"/student"
                     {needsDetails && <Pill tone="amber">Please complete</Pill>}
                   </div>
                   <p className="mb-4 text-sm text-stone-600">
-                    These details are printed on your forms. Copy the supervisor evaluation link on this page and send it to your training supervisor.
+                    These details are printed on your forms. After your HTE is selected, copy the supervisor evaluation link on this page and send it to your training supervisor.
                   </p>
+                  {intern.hteNotPlacedYet && (
+                    <p className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                      You marked that you are not yet placed. Choose your HTE and upload the MOA PDF when you start.
+                    </p>
+                  )}
+                  {intern.hte && (
+                    <div className={`mb-3 rounded-lg border px-3 py-2 text-sm ${hteIsActive(intern.hte) ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-200 bg-amber-50 text-amber-900"}`}>
+                      {hteIsActive(intern.hte)
+                        ? `Directory MOA is active${intern.hte.dateNotarized ? ` · notarized ${formatMoaDate(intern.hte.dateNotarized)}` : ""}.`
+                        : moaReason}
+                      {intern.studentMoaFileName && (
+                        <>
+                          {" "}
+                          Your MOA PDF:{" "}
+                          <a href={`/api/interns/${intern.id}/student-moa`} target="_blank" className="link">
+                            {intern.studentMoaFileName}
+                          </a>
+                        </>
+                      )}
+                    </div>
+                  )}
                   <ActionForm action={updateMyInternship.bind(null, intern.id)} className="space-y-3">
                     <InternshipFields
                       hteNames={hteNamesByIntern[intern.id] ?? []}
@@ -190,6 +242,21 @@ export default async function StudentHome({ searchParams }: PageProps<"/student"
                         supervisorEmail: intern.supervisorEmail,
                       }}
                     />
+                    <div>
+                      <label className="label">MOA PDF</label>
+                      <input
+                        name="moaPdf"
+                        type="file"
+                        accept=".pdf,application/pdf"
+                        required={!intern.studentMoaFileName}
+                        className="w-full text-sm file:mr-3 file:rounded-md file:border-0 file:bg-stone-100 file:px-3 file:py-1.5 file:text-sm"
+                      />
+                      <p className="hint">
+                        {intern.studentMoaFileName
+                          ? `Current file: ${intern.studentMoaFileName}. Upload a new PDF if the HTE or MOA changed.`
+                          : "Upload the MOA PDF of your HTE. Saving is blocked if the HTE is missing or the MOA is inactive."}
+                      </p>
+                    </div>
                     <button className="btn-primary">Save details</button>
                   </ActionForm>
                 </div>
@@ -208,7 +275,7 @@ export default async function StudentHome({ searchParams }: PageProps<"/student"
                     </li>
                   </ul>
                 </div>
-                <div className="card">
+                <div className="card" id="messages">
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <h3 className="font-semibold">Messages to your adviser</h3>
                     {intern.messages.some((m) => m.fromRole === "ADVISER" && !m.readAt) && <Pill tone="amber">New reply</Pill>}

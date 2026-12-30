@@ -137,3 +137,14 @@ export async function resolveHteForPlacement(name: string, currentHteId?: string
   }
   return { id: match.id };
 }
+
+/** Student confirmation always requires the HTE to exist and have an active MOA. */
+export async function resolveHteForStudentConfirm(name: string) {
+  const match = await findHteByName(name);
+  if (!match) {
+    return { error: "This HTE is not in the directory. Ask the internship adviser to add it with an active MOA and the MOA PDF." };
+  }
+  const reason = hteInactiveReason(match);
+  if (reason) return { error: `${reason} It cannot accept interns until the MOA is active.` };
+  return { hte: match };
+}

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { requireAdviser } from "@/lib/auth";
+import { ensureAlertsFromAt, loadAdviserAlerts } from "@/lib/activity";
 import { getProgramGroups } from "@/lib/catalog";
 import { formStatus, internInclude, isCleared } from "@/lib/data";
 import { createSection } from "@/app/actions/adviser";
@@ -10,18 +11,32 @@ import { PageHeader, Pill } from "@/components/ui";
 
 export default async function AdviserHome() {
   const user = await requireAdviser();
-  const [sections, programGroups] = await Promise.all([
+  const [sections, programGroups, alertsFromAt] = await Promise.all([
     db.section.findMany({
       where: { ownerId: user.id },
       include: { interns: { include: internInclude } },
       orderBy: [{ archived: "asc" }, { createdAt: "desc" }],
     }),
     getProgramGroups(),
+    ensureAlertsFromAt(user.id, user.alertsFromAt),
   ]);
+  const alerts = await loadAdviserAlerts(user.id, alertsFromAt);
 
   return (
     <>
       <PageHeader title="Sections" subtitle="Each section is one OJT class you handle for a term." />
+
+      {alerts.count > 0 && (
+        <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          You have {alerts.count} new update{alerts.count === 1 ? "" : "s"}
+          {alerts.newSubmissions ? ` · ${alerts.newSubmissions} submission${alerts.newSubmissions === 1 ? "" : "s"}` : ""}
+          {alerts.unreadMessages ? ` · ${alerts.unreadMessages} unread message${alerts.unreadMessages === 1 ? "" : "s"}` : ""}
+          .{" "}
+          <Link href="/adviser/alerts" className="font-medium underline">
+            View alerts
+          </Link>
+        </div>
+      )}
 
       <div className="mb-8 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {sections.length === 0 && (

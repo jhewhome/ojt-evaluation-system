@@ -247,7 +247,7 @@ export default async function SectionPage({ params, searchParams }: PageProps<"/
       {tab === "add" && (
         <div className="card max-w-2xl">
           <h2 className="mb-1 font-semibold">Add a student</h2>
-          <p className="mb-4 text-sm text-stone-600">The student logs in with their student number and a generated temporary password (visible on their page until they change it).</p>
+          <p className="mb-4 text-sm text-stone-600">The student logs in with their student number and a generated temporary password (visible on their page until they change it). Names typed or pasted in all capitals are saved with normal capitalization.</p>
           <ActionForm action={addStudent.bind(null, section.id)} className="space-y-3" resetOnSuccess>
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
@@ -287,7 +287,7 @@ export default async function SectionPage({ params, searchParams }: PageProps<"/
             <h2 className="mb-1 font-semibold">Import class list (Excel, CSV, or PDF)</h2>
             <p className="mb-3 text-sm text-stone-600">
               Upload your officially enrolled students list (<code>.xlsx</code>, <code>.csv</code>, or <code>.pdf</code>). Student
-              numbers and names are detected automatically.
+              numbers and names are detected automatically. Names in all capitals are saved with normal capitalization. Emails are saved in lowercase.
             </p>
             <ActionForm action={importStudentsFile.bind(null, section.id)} className="flex flex-wrap items-center gap-3" resetOnSuccess>
               <input

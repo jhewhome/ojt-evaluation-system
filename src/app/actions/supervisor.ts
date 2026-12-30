@@ -3,11 +3,13 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { parseStudentInternEval } from "@/lib/evaluations";
+import { EVALUATIONS_LOCKED_MESSAGE, internEvaluationsReady } from "@/lib/data";
 import type { ActionResult } from "@/components/action-form";
 
 export async function submitStudentInternEval(token: string, fd: FormData): Promise<ActionResult> {
   const intern = await db.intern.findUnique({ where: { supervisorToken: token }, include: { uploads: true } });
   if (!intern) return { error: "This evaluation link is no longer valid. Please contact the internship adviser." };
+  if (!internEvaluationsReady(intern)) return { error: EVALUATIONS_LOCKED_MESSAGE };
   const locked = !intern.supervisorEditable || intern.uploads.some((u) => u.form === "STUDENT_INTERN");
   if (locked) return { error: "This evaluation has already been submitted. Contact the internship adviser if you need to change it." };
 

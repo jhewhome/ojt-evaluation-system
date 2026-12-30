@@ -55,6 +55,27 @@ export function isCleared(intern: FullIntern) {
   return hasAllSignedCopies(intern);
 }
 
+/** On-going students must confirm an active HTE and upload the MOA PDF after first login. */
+export function internNeedsHteConfirm(intern: {
+  status: string;
+  hteId: string | null;
+  studentMoaStoredName: string | null;
+  hteMoaConfirmedAt: Date | null;
+  hteNotPlacedYet: boolean;
+}) {
+  if (intern.status !== "ONGOING") return false;
+  if (intern.hteNotPlacedYet) return false;
+  return !intern.hteId || !intern.studentMoaStoredName || !intern.hteMoaConfirmedAt;
+}
+
+/** Evaluations and the supervisor link stay closed until the student has an HTE. */
+export function internEvaluationsReady(intern: { hteId: string | null; hteNotPlacedYet: boolean }) {
+  return Boolean(intern.hteId) && !intern.hteNotPlacedYet;
+}
+
+export const EVALUATIONS_LOCKED_MESSAGE =
+  "Evaluations become available after your HTE is selected and the MOA PDF is uploaded.";
+
 export function appUrl() {
   return (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
 }

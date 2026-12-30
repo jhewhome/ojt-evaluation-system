@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { AppHeader } from "@/components/app-header";
+import type { ClientAlert } from "@/components/notification-center";
 import type { FormStatus } from "@/lib/data";
 
 const STATUS_STYLE: Record<FormStatus, { label: string; className: string }> = {
@@ -53,6 +54,23 @@ export function PageHeader({
   );
 }
 
+/** Student number and evaluation instructions, shown prominently on the student dashboard. */
+export function StudentDashboardIntro({ studentNumber }: { studentNumber?: string | null }) {
+  return (
+    <div className="mb-6 space-y-3">
+      {studentNumber && (
+        <div className="inline-flex max-w-full flex-wrap items-baseline gap-x-2 gap-y-1 rounded-xl border-2 border-brand bg-brand-light px-4 py-2.5">
+          <span className="text-xs font-bold tracking-wide text-brand uppercase">Student No.</span>
+          <span className="break-all text-lg font-bold text-stone-900 sm:text-xl">{studentNumber}</span>
+        </div>
+      )}
+      <p className="rounded-xl border-2 border-brand bg-brand-light px-4 py-3 text-base font-semibold text-stone-900 shadow-sm sm:text-lg">
+        Fill out your evaluations, download the PDFs to print, and upload the signed copies.
+      </p>
+    </div>
+  );
+}
+
 export function AppShell({
   user,
   nav,
@@ -60,6 +78,9 @@ export function AppShell({
   messagesHref,
   newEvaluations = 0,
   submissionsHref,
+  alertCount = 0,
+  alertItems = [],
+  alertsHref,
   children,
 }: {
   user: { firstName: string; lastName: string; role: string };
@@ -68,6 +89,9 @@ export function AppShell({
   messagesHref?: string;
   newEvaluations?: number;
   submissionsHref?: string;
+  alertCount?: number;
+  alertItems?: ClientAlert[];
+  alertsHref?: string;
   children: ReactNode;
 }) {
   return (
@@ -79,6 +103,9 @@ export function AppShell({
         messagesHref={messagesHref}
         newEvaluations={newEvaluations}
         submissionsHref={submissionsHref}
+        alertCount={alertCount}
+        alertItems={alertItems}
+        alertsHref={alertsHref}
       />
       <main className="mx-auto w-full min-w-0 max-w-7xl flex-1 px-3 py-5 sm:px-4 sm:py-8">{children}</main>
     </div>

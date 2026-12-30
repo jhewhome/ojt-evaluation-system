@@ -22,7 +22,7 @@ export default async function SectionTabulationPage({ params }: PageProps<"/advi
         title={`Tabulation preview — ${section.name}`}
         subtitle="Review all three sheets before downloading the Excel file for the OJT coordinator."
         actions={
-          <a href={`/api/tabulation/${section.id}`} className="btn-primary">
+          <a href={`/api/tabulation/${section.id}`} className="btn-primary w-full sm:w-auto">
             Download tabulation (.xlsx)
           </a>
         }

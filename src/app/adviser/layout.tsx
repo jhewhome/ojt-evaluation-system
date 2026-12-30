@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { requireAdviser } from "@/lib/auth";
 import { ensureDefaultCatalog } from "@/lib/catalog";
 import { db } from "@/lib/db";
+import { ensureAlertsFromAt, loadAdviserAlerts } from "@/lib/activity";
 import { AppShell } from "@/components/ui";
 import { ADVISER_NAV } from "@/lib/nav";
 
@@ -9,32 +10,21 @@ export default async function AdviserLayout({ children }: LayoutProps<"/adviser"
   const sessionUser = await requireAdviser();
   if (sessionUser.mustChangePassword) redirect("/account");
   await ensureDefaultCatalog();
-  const [user, unreadMessages, newSubmissions] = await Promise.all([
-    db.user.findUnique({ where: { id: sessionUser.id } }).then((u) => u ?? sessionUser),
-    db.internMessage.count({
-      where: {
-        fromRole: "STUDENT",
-        readAt: null,
-        intern: { section: { ownerId: sessionUser.id } },
-      },
-    }),
-    db.studentInternEvaluation.findMany({
-      where: { intern: { section: { ownerId: sessionUser.id } } },
-      select: { submittedAt: true, intern: { select: { adviserSeenAt: true } } },
-    }),
-  ]);
-  const newEvaluations = newSubmissions.filter(
-    (s) => !s.intern.adviserSeenAt || s.submittedAt > s.intern.adviserSeenAt,
-  ).length;
+  const user = (await db.user.findUnique({ where: { id: sessionUser.id } })) ?? sessionUser;
+  const alertsFromAt = await ensureAlertsFromAt(user.id, user.alertsFromAt);
+  const alerts = await loadAdviserAlerts(user.id, alertsFromAt);
   const nav = user.isAdmin ? [...ADVISER_NAV, { href: "/adviser/admin", label: "Admin" }] : ADVISER_NAV;
   return (
     <AppShell
       user={user}
       nav={nav}
-      unreadMessages={unreadMessages}
+      unreadMessages={alerts.unreadMessages}
       messagesHref="/adviser/messages"
-      newEvaluations={newEvaluations}
+      newEvaluations={alerts.newSubmissions}
       submissionsHref="/adviser/submissions"
+      alertCount={alerts.count}
+      alertItems={alerts.items.slice(0, 8)}
+      alertsHref="/adviser/alerts"
     >
       {children}
     </AppShell>

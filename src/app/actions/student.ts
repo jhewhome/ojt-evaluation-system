@@ -3,10 +3,12 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireStudent } from "@/lib/auth";
-import { parseHteEval, parseStudentInternEval, parseSupervisorEval, resolveHteForPlacement } from "@/lib/evaluations";
+import { parseHteEval, parseStudentInternEval, parseSupervisorEval, resolveHteForPlacement, resolveHteForStudentConfirm } from "@/lib/evaluations";
 import { assignHteForInternProgram } from "@/lib/hte-visibility";
 import { parseOptionalEmail } from "@/lib/validate";
 import { storeSigned } from "@/lib/signed";
+import { storeStudentMoaPdf } from "@/lib/student-moa";
+import { EVALUATIONS_LOCKED_MESSAGE, internEvaluationsReady } from "@/lib/data";
 import type { FormKey } from "@/lib/forms";
 import type { ActionResult } from "@/components/action-form";
 
@@ -15,12 +17,16 @@ const opt = (fd: FormData, key: string) => str(fd, key) || null;
 
 async function myIntern(internId: string) {
   const user = await requireStudent();
-  const intern = await db.intern.findUnique({ where: { id: internId }, include: { uploads: true, section: true } });
+  const intern = await db.intern.findUnique({ where: { id: internId }, include: { uploads: true, section: true, hte: true } });
   if (!intern || intern.userId !== user.id) throw new Error("Internship not found.");
   return intern;
 }
 
 const isSigned = (intern: { uploads: { form: string }[] }, form: FormKey) => intern.uploads.some((u) => u.form === form);
+
+function evaluationsLocked(intern: { hteId: string | null; hteNotPlacedYet: boolean }) {
+  return internEvaluationsReady(intern) ? null : { error: EVALUATIONS_LOCKED_MESSAGE };
+}
 
 export async function updateMyInternship(internId: string, fd: FormData): Promise<ActionResult> {
   const intern = await myIntern(internId);
@@ -40,6 +46,8 @@ export async function updateMyInternship(internId: string, fd: FormData): Promis
     });
     await assignHteForInternProgram(hteId, intern.section.program);
   }
+  const stored = await storeStudentMoaPdf(intern.id, fd, Boolean(intern.studentMoaStoredName) && intern.hteId === hteId);
+  if ("error" in stored) return { error: stored.error };
   await db.intern.update({
     where: { id: intern.id },
     data: {
@@ -48,14 +56,51 @@ export async function updateMyInternship(internId: string, fd: FormData): Promis
       supervisorName: opt(fd, "supervisorName"),
       supervisorPosition: opt(fd, "supervisorPosition"),
       supervisorEmail: supervisorEmail.email,
+      hteMoaConfirmedAt: new Date(),
+      hteNotPlacedYet: false,
+      hteNotPlacedAt: null,
     },
   });
   revalidatePath("/student");
+  revalidatePath(`/adviser/interns/${intern.id}`);
   return { ok: "Internship details saved." };
+}
+
+export async function confirmMyHte(internId: string, fd: FormData): Promise<ActionResult> {
+  const intern = await myIntern(internId);
+  if (fd.get("notPlaced") === "on") {
+    await db.intern.update({
+      where: { id: intern.id },
+      data: { hteNotPlacedYet: true, hteNotPlacedAt: new Date(), hteMoaConfirmedAt: null },
+    });
+    revalidatePath("/student");
+    return { redirectTo: "/student" };
+  }
+  const hteName = str(fd, "hteName");
+  if (!hteName) return { error: "Choose your Host Training Establishment from the list." };
+  const placed = await resolveHteForStudentConfirm(hteName);
+  if ("error" in placed) return { error: placed.error };
+  const stored = await storeStudentMoaPdf(intern.id, fd, Boolean(intern.studentMoaStoredName) && intern.hteId === placed.hte.id);
+  if ("error" in stored) return { error: stored.error };
+  await assignHteForInternProgram(placed.hte.id, intern.section.program);
+  await db.intern.update({
+    where: { id: intern.id },
+    data: {
+      hteId: placed.hte.id,
+      hteMoaConfirmedAt: new Date(),
+      hteNotPlacedYet: false,
+      hteNotPlacedAt: null,
+    },
+  });
+  revalidatePath("/student");
+  revalidatePath(`/adviser/interns/${intern.id}`);
+  return { redirectTo: "/student?saved=hte-moa" };
 }
 
 export async function submitStudentInternEvalByStudent(internId: string, fd: FormData): Promise<ActionResult> {
   const intern = await myIntern(internId);
+  const locked = evaluationsLocked(intern);
+  if (locked) return locked;
   if (!intern.section.allowStudentSelfEncode) {
     return { error: "Only your training supervisor can fill out this evaluation." };
   }
@@ -93,6 +138,8 @@ export async function submitStudentInternEvalByStudent(internId: string, fd: For
 
 export async function submitSupervisorEval(internId: string, fd: FormData): Promise<ActionResult> {
   const intern = await myIntern(internId);
+  const locked = evaluationsLocked(intern);
+  if (locked) return locked;
   if (isSigned(intern, "TRAINING_SUPERVISOR")) return { error: "This evaluation already has a signed copy and can no longer be edited." };
   const parsed = parseSupervisorEval(fd);
   if ("error" in parsed) return { error: parsed.error };
@@ -109,6 +156,8 @@ export async function submitSupervisorEval(internId: string, fd: FormData): Prom
 
 export async function submitHteEval(internId: string, fd: FormData): Promise<ActionResult> {
   const intern = await myIntern(internId);
+  const locked = evaluationsLocked(intern);
+  if (locked) return locked;
   if (isSigned(intern, "HTE")) return { error: "This evaluation already has a signed copy and can no longer be edited." };
   const hteName = str(fd, "hteName");
   if (!hteName) return { error: "Enter the name of your Host Training Establishment." };
@@ -158,6 +207,8 @@ export async function sendMessageToAdviser(internId: string, fd: FormData): Prom
 
 export async function studentUploadSigned(internId: string, form: FormKey, fd: FormData): Promise<ActionResult> {
   const intern = await myIntern(internId);
+  const locked = evaluationsLocked(intern);
+  if (locked) return locked;
   const submitted =
     form === "STUDENT_INTERN"
       ? await db.studentInternEvaluation.count({ where: { internId } })

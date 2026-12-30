@@ -19,6 +19,7 @@ model User {
   passwordHash       String
   tempPassword       String? // cleared automatically once the user changes their password
   mustChangePassword Boolean   @default(false)
+  alertsFromAt       DateTime? // first time this account started receiving in-app alerts
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
   sections           Section[]
@@ -124,9 +125,16 @@ model Intern {
   supervisorToken    String   @unique
   supervisorEditable Boolean  @default(true)
   linkSentAt         DateTime?
-  adviserSeenAt      DateTime? // last time the adviser opened this student's page (used for "new evaluation" badges)
+  adviserSeenAt      DateTime? // last time the adviser opened this student's page (used for "new" badges)
+  studentSeenAt      DateTime? // last time the student opened their evaluations page
   status             String   @default("ONGOING") // ONGOING | COMPLETED | DROPPED
   portfolioSubmitted Boolean  @default(false)
+  studentMoaFileName String?
+  studentMoaStoredName String?
+  studentMoaMimeType String?
+  hteMoaConfirmedAt  DateTime?
+  hteNotPlacedYet    Boolean  @default(false) // student said they have no HTE yet
+  hteNotPlacedAt     DateTime? // when the student marked that they are not yet placed
   classStandingGrade Float?
   portfolioGrade     Float?
   supervisorGrade    Float?

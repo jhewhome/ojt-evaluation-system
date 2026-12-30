@@ -2,7 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireAdviser } from "@/lib/auth";
-import { formStatus, getIntern, hasAllSignedCopies, listName, publicAppUrl, supervisorLink } from "@/lib/data";
+import { EVALUATIONS_LOCKED_MESSAGE, formStatus, getIntern, hasAllSignedCopies, internEvaluationsReady, listName, publicAppUrl, supervisorLink } from "@/lib/data";
+import { formatMoaDate, hteInactiveReason, hteIsActive } from "@/lib/hte-moa";
 import { listVisibleHteNames } from "@/lib/hte-list";
 import { FORM_LABELS, SLUG_OF, type FormKey } from "@/lib/forms";
 import { loginDetailsEmail, mailto, studentNotice } from "@/lib/mail";
@@ -49,9 +50,7 @@ export default async function InternPage({ params }: PageProps<"/adviser/interns
     }),
     db.internMessage.findMany({ where: { internId: intern.id }, orderBy: { createdAt: "asc" } }),
   ]);
-  if (intern.studentInternEval && (!intern.adviserSeenAt || intern.studentInternEval.submittedAt > intern.adviserSeenAt)) {
-    await db.intern.update({ where: { id: intern.id }, data: { adviserSeenAt: new Date() } });
-  }
+  await db.intern.update({ where: { id: intern.id }, data: { adviserSeenAt: new Date() } });
   const unreadFromStudent = messages.some((m) => m.fromRole === "STUDENT" && !m.readAt);
   if (unreadFromStudent) {
     await db.internMessage.updateMany({
@@ -71,6 +70,7 @@ export default async function InternPage({ params }: PageProps<"/adviser/interns
   const smtpReady = isSmtpConfigured();
   const siSigned = intern.uploads.some((u) => u.form === "STUDENT_INTERN");
   const linkOpen = intern.supervisorEditable && !siSigned;
+  const evalsOpen = internEvaluationsReady(intern);
 
   return (
     <>
@@ -161,12 +161,21 @@ export default async function InternPage({ params }: PageProps<"/adviser/interns
               The student copies this private link and sends it to their training supervisor. It opens the Evaluation Instrument for Student-Intern without a login.
               Message the student when they tell you they are near the end of the internship.
             </p>
-            <div className="mb-3 rounded-lg bg-stone-50 px-3 py-2 font-mono text-xs break-all">{link}</div>
+            {!evalsOpen && (
+              <p className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                {EVALUATIONS_LOCKED_MESSAGE} The student cannot copy this link until then.
+              </p>
+            )}
+            {evalsOpen && <div className="mb-3 rounded-lg bg-stone-50 px-3 py-2 font-mono text-xs break-all">{link}</div>}
             <div className="flex flex-wrap items-center gap-2">
-              <ActionButton action={sendSupervisorLinkToStudent.bind(null, intern.id)} className="btn-secondary btn-sm">
-                Send link to student (Messages)
-              </ActionButton>
-              <CopyButton text={link} />
+              {evalsOpen && (
+                <>
+                  <ActionButton action={sendSupervisorLinkToStudent.bind(null, intern.id)} className="btn-secondary btn-sm">
+                    Send link to student (Messages)
+                  </ActionButton>
+                  <CopyButton text={link} />
+                </>
+              )}
               <a href={`/evaluate/${intern.supervisorToken}`} target="_blank" className="btn-secondary btn-sm">
                 Preview form
               </a>
@@ -273,6 +282,69 @@ export default async function InternPage({ params }: PageProps<"/adviser/interns
         </div>
 
         <div className="space-y-6 lg:col-span-2">
+          <div className="card space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-semibold">HTE MOA check</h2>
+              {intern.hteMoaConfirmedAt ? (
+                <Pill tone="emerald">Student confirmed</Pill>
+              ) : intern.hteNotPlacedYet ? (
+                <Pill tone="amber">Not placed yet</Pill>
+              ) : (
+                <Pill tone="amber">Waiting for student</Pill>
+              )}
+            </div>
+            {intern.hteNotPlacedYet && !intern.hteMoaConfirmedAt ? (
+              <p className="text-sm text-stone-600">The student said they have not been placed at an HTE yet.</p>
+            ) : (
+              <dl className="space-y-2 text-sm">
+                <div>
+                  <dt className="text-xs text-stone-500">HTE in directory</dt>
+                  <dd className="font-medium text-stone-900">{intern.hte?.name ?? "—"}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-stone-500">Directory MOA</dt>
+                  <dd className={intern.hte && hteIsActive(intern.hte) ? "text-emerald-800" : "text-amber-800"}>
+                    {intern.hte
+                      ? hteIsActive(intern.hte)
+                        ? `Active${intern.hte.dateNotarized ? ` · notarized ${formatMoaDate(intern.hte.dateNotarized)}` : ""}`
+                        : hteInactiveReason(intern.hte)
+                      : "No HTE selected"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-stone-500">Directory MOA PDF</dt>
+                  <dd>
+                    {intern.hte?.moaFileName ? (
+                      <a href={`/api/htes/${intern.hte.id}/moa`} target="_blank" className="link">
+                        {intern.hte.moaFileName}
+                      </a>
+                    ) : (
+                      "Not uploaded"
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-stone-500">Student MOA PDF</dt>
+                  <dd>
+                    {intern.studentMoaFileName ? (
+                      <a href={`/api/interns/${intern.id}/student-moa`} target="_blank" className="link">
+                        {intern.studentMoaFileName}
+                      </a>
+                    ) : (
+                      "Not uploaded"
+                    )}
+                  </dd>
+                </div>
+                {intern.hteMoaConfirmedAt && (
+                  <p className="text-xs text-stone-500">Confirmed {formatDateTime(intern.hteMoaConfirmedAt)}</p>
+                )}
+              </dl>
+            )}
+            <p className="text-xs text-stone-500">
+              Compare the student PDF with the directory copy. Saving is blocked for the student if the HTE is missing or the MOA is inactive.
+            </p>
+          </div>
+
           <div className="card">
             <h2 className="mb-4 font-semibold">Student & internship details</h2>
             <ActionForm action={updateIntern.bind(null, intern.id)} className="space-y-3">

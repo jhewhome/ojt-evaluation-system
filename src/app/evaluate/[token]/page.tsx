@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { db } from "@/lib/db";
-import { fullName, internInclude } from "@/lib/data";
+import { EVALUATIONS_LOCKED_MESSAGE, fullName, internEvaluationsReady, internInclude } from "@/lib/data";
 import { STUDENT_INTERN_GROUPS, parseJson } from "@/lib/forms";
 import { submitStudentInternEval } from "@/app/actions/supervisor";
 import { ActionForm } from "@/components/action-form";
@@ -33,6 +33,16 @@ export default async function EvaluatePage({ params, searchParams }: PageProps<"
 
   const ev = intern.studentInternEval;
   const student = fullName(intern.user);
+  if (!internEvaluationsReady(intern) && !ev) {
+    return (
+      <PublicShell>
+        <div className="card text-center">
+          <h1 className="text-xl font-semibold">This evaluation is not open yet</h1>
+          <p className="mt-2 text-sm text-stone-600">{EVALUATIONS_LOCKED_MESSAGE}</p>
+        </div>
+      </PublicShell>
+    );
+  }
   const locked = !intern.supervisorEditable || intern.uploads.some((u) => u.form === "STUDENT_INTERN");
 
   if (locked || done) {

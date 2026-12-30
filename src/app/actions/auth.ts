@@ -3,6 +3,7 @@
 import { db } from "@/lib/db";
 import { createSession, getSessionUser, hashPassword, verifyPassword } from "@/lib/auth";
 import { isValidEmail } from "@/lib/validate";
+import { formatOptionalPersonName, formatPersonName } from "@/lib/person-name";
 import type { ActionResult } from "@/components/action-form";
 
 const str = (fd: FormData, key: string) => String(fd.get(key) ?? "").trim();
@@ -62,7 +63,7 @@ export async function changePassword(fd: FormData): Promise<ActionResult> {
   if (next !== confirm) return { error: "The new passwords do not match." };
   await db.user.update({ where: { id: user.id }, data: { passwordHash: await hashPassword(next), tempPassword: null, mustChangePassword: false } });
   if (user.mustChangePassword) {
-    return { redirectTo: user.role === "ADVISER" ? "/adviser" : "/student" };
+    return { redirectTo: user.role === "ADVISER" ? "/adviser" : "/student/confirm-hte" };
   }
   return { ok: "Password updated." };
 }
@@ -70,9 +71,10 @@ export async function changePassword(fd: FormData): Promise<ActionResult> {
 export async function updateMyName(fd: FormData): Promise<ActionResult> {
   const user = await getSessionUser();
   if (!user) return { error: "Please log in again." };
-  const firstName = str(fd, "firstName");
-  const middleName = str(fd, "middleName") || null;
-  const lastName = str(fd, "lastName");
+  const formatNames = user.role === "STUDENT";
+  const firstName = formatNames ? formatPersonName(str(fd, "firstName")) : str(fd, "firstName");
+  const middleName = formatNames ? formatOptionalPersonName(str(fd, "middleName")) : str(fd, "middleName") || null;
+  const lastName = formatNames ? formatPersonName(str(fd, "lastName")) : str(fd, "lastName");
   if (!firstName || !lastName) return { error: "First name and last name are required." };
   const oldFull = [user.firstName, user.middleName, user.lastName].filter(Boolean).join(" ");
   const oldShort = `${user.firstName} ${user.lastName}`.trim();

@@ -9,5 +9,5 @@ export function parseOptionalEmail(value: string | null | undefined, label: stri
   const email = (value ?? "").trim();
   if (!email) return { email: null as string | null };
   if (!isValidEmail(email)) return { error: `Enter a valid ${label}.` };
-  return { email };
+  return { email: email.toLowerCase() };
 }
