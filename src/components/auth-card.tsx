@@ -6,7 +6,7 @@ export function AuthCard({ title, subtitle, children }: { title: string; subtitl
       <div className="w-full max-w-md">
         <div className="mb-6 flex flex-col items-center text-center">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/forms/pup-logo.png" alt="PUP seal" className="mb-3 h-16 w-16" />
+          <img src="/ojt-logo.png" alt="OJT Evaluation System" className="mb-3 h-20 w-20 rounded-xl" />
           <p className="text-xs font-semibold tracking-widest text-brand uppercase">PUP Institute of Technology</p>
           <h1 className="mt-1 text-2xl font-semibold text-stone-900">{title}</h1>
           {subtitle && <p className="mt-1 text-sm text-stone-600">{subtitle}</p>}

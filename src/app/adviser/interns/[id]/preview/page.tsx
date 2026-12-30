@@ -2,13 +2,14 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireAdviser } from "@/lib/auth";
-import { formStatus, fullName, internInclude } from "@/lib/data";
+import { formStatus, fullName, internInclude, supervisorLink } from "@/lib/data";
 import { FORM_LABELS, SLUG_OF, type FormKey } from "@/lib/forms";
+import { CopyButton } from "@/components/client-widgets";
 import { PageHeader, Pill, StatusBadge } from "@/components/ui";
 
 const FORMS: FormKey[] = ["STUDENT_INTERN", "TRAINING_SUPERVISOR", "HTE"];
 const WHO_FILLS: Record<FormKey, string> = {
-  STUDENT_INTERN: "Filled out by your training supervisor through the link your adviser emails them.",
+  STUDENT_INTERN: "Filled out by your training supervisor. Copy the link below and send it to them. No login is needed.",
   TRAINING_SUPERVISOR: "You fill this out about your training supervisor.",
   HTE: "You fill this out about your host training establishment.",
 };
@@ -90,6 +91,21 @@ export default async function PreviewAsStudentPage({ params }: PageProps<"/advis
                       <span className="text-sm text-stone-500">Waiting for your training supervisor to submit.</span>
                     )}
                   </div>
+
+                  {form === "STUDENT_INTERN" && !upload && (intern.supervisorEditable || status === "NOT_STARTED") && (
+                    <div className="mt-4 rounded-lg border border-stone-200 bg-stone-50 p-3">
+                      <p className="text-sm font-medium text-stone-800">Link for your training supervisor</p>
+                      <p className="mt-1 text-xs text-stone-600">
+                        Send this private link to your supervisor. It opens your Evaluation Instrument for Student-Intern without a login.
+                      </p>
+                      <div className="mt-2 break-all rounded-md bg-white px-3 py-2 font-mono text-xs text-stone-700">
+                        {supervisorLink(intern)}
+                      </div>
+                      <div className="mt-2">
+                        <CopyButton text={supervisorLink(intern)} label="Copy supervisor link" />
+                      </div>
+                    </div>
+                  )}
 
                   {upload && (
                     <p className="mt-3 text-xs text-emerald-700">

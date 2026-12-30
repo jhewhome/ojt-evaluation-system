@@ -2,15 +2,15 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireAdviser } from "@/lib/auth";
-import { appUrl, formStatus, fullName, getIntern, listName, supervisorLink } from "@/lib/data";
+import { formStatus, getIntern, listName, publicAppUrl, supervisorLink } from "@/lib/data";
+import { listVisibleHteNames } from "@/lib/hte-list";
 import { FORM_LABELS, SLUG_OF, type FormKey } from "@/lib/forms";
-import { loginDetailsEmail, mailto, studentNotice, supervisorEmail } from "@/lib/mail";
+import { loginDetailsEmail, mailto, studentNotice } from "@/lib/mail";
 import { isSmtpConfigured } from "@/lib/mailer";
 import {
   adviserDeleteSigned,
   adviserUploadSigned,
   clearEvaluation,
-  markLinkSent,
   regenerateLink,
   removeIntern,
   resetAndEmailStudentPassword,
@@ -42,7 +42,11 @@ export default async function InternPage({ params }: PageProps<"/adviser/interns
   const intern = await getIntern(id);
   if (!intern || intern.section.ownerId !== user.id) notFound();
   const [hteNames, messages] = await Promise.all([
-    db.hte.findMany({ select: { name: true }, orderBy: { name: "asc" } }).then((hs) => hs.map((h) => h.name)),
+    listVisibleHteNames({
+      program: intern.section.program,
+      collegeId: intern.section.collegeId,
+      keepName: intern.hte?.name,
+    }),
     db.internMessage.findMany({ where: { internId: intern.id }, orderBy: { createdAt: "asc" } }),
   ]);
   if (intern.studentInternEval && (!intern.adviserSeenAt || intern.studentInternEval.submittedAt > intern.adviserSeenAt)) {
@@ -56,17 +60,13 @@ export default async function InternPage({ params }: PageProps<"/adviser/interns
     });
   }
 
-  const name = fullName(intern.user);
   const link = supervisorLink(intern);
-  const adviserName = `${user.firstName} ${user.lastName}`;
-  const email = supervisorEmail({ supervisorName: intern.supervisorName, studentName: name, hteName: intern.hte?.name, link, adviserName });
-  const notice = studentNotice({ studentName: intern.user.firstName, appUrl: appUrl(), adviserName });
+  const notice = studentNotice({ studentName: intern.user.firstName, appUrl: publicAppUrl() });
   const loginEmail = loginDetailsEmail({
     studentName: intern.user.firstName,
     studentNumber: intern.user.username,
     tempPassword: intern.user.tempPassword ?? "(already changed)",
-    appUrl: appUrl(),
-    adviserName,
+    appUrl: publicAppUrl(),
   });
   const smtpReady = isSmtpConfigured();
   const siSigned = intern.uploads.some((u) => u.form === "STUDENT_INTERN");
@@ -94,16 +94,18 @@ export default async function InternPage({ params }: PageProps<"/adviser/interns
       <div className="card mb-6">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-stone-900">Evaluation Checklist</h2>
-          {FORMS.every((f) => formStatus(intern, f) !== "NOT_STARTED") ? (
-            <Pill tone="emerald">All 3 evaluations filled</Pill>
+          {FORMS.every((f) => formStatus(intern, f) === "SIGNED") ? (
+            <Pill tone="emerald">All 3 signed copies uploaded</Pill>
+          ) : FORMS.every((f) => formStatus(intern, f) !== "NOT_STARTED") ? (
+            <Pill tone="amber">All 3 filled · signed copies still pending</Pill>
           ) : (
-            <Pill tone="amber">
+            <Pill tone={FORMS.every((f) => formStatus(intern, f) === "NOT_STARTED") ? "red" : "amber"}>
               {FORMS.filter((f) => formStatus(intern, f) !== "NOT_STARTED").length}/3 filled ·{" "}
               {FORMS.filter((f) => formStatus(intern, f) === "NOT_STARTED").length} missing
             </Pill>
           )}
         </div>
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 md:grid-cols-3">
           {FORMS.map((f) => {
             const st = formStatus(intern, f);
             const filled = st !== "NOT_STARTED";
@@ -113,20 +115,35 @@ export default async function InternPage({ params }: PageProps<"/adviser/interns
                 key={f}
                 className={`rounded-lg border p-3 text-xs ${
                   uploaded
-                    ? "border-emerald-200 bg-emerald-50/50"
+                    ? "border-emerald-200 bg-emerald-50"
                     : filled
-                      ? "border-amber-200 bg-amber-50/40"
-                      : "border-red-200 bg-red-50/40"
+                      ? "border-amber-200 bg-amber-50"
+                      : "border-red-200 bg-red-50"
                 }`}
               >
-                <div className="font-medium text-stone-900">{FORM_LABELS[f]}</div>
-                <div className="mt-1.5 flex flex-wrap items-center gap-2 text-stone-700">
-                  <span>{filled ? "✓ Filled in" : "✗ Missing"}</span>
-                  <span>·</span>
-                  <span>{uploaded ? "✓ Signed copy uploaded" : "○ No signed upload"}</span>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="font-medium text-stone-900">{FORM_LABELS[f]}</div>
+                  <StatusBadge status={st} />
                 </div>
-                <div className="mt-2">
-                  <Link href={`/adviser/interns/${intern.id}/enter/${SLUG_OF[f]}`} className="link font-medium">
+                <div className="mt-2 space-y-1">
+                  <div className={filled ? "font-medium text-sky-800" : "font-medium text-red-700"}>
+                    {filled ? "✓ Filled in" : "✗ Missing"}
+                  </div>
+                  <div className={uploaded ? "font-medium text-emerald-700" : filled ? "font-medium text-amber-800" : "text-stone-500"}>
+                    {uploaded ? "✓ Signed copy uploaded" : "○ No signed upload"}
+                  </div>
+                </div>
+                <div className="mt-3">
+                  <Link
+                    href={`/adviser/interns/${intern.id}/enter/${SLUG_OF[f]}`}
+                    className={
+                      uploaded
+                        ? "btn btn-sm bg-emerald-700 text-white hover:bg-emerald-800"
+                        : filled
+                          ? "btn btn-sm border border-sky-300 bg-white text-sky-900 hover:bg-sky-50"
+                          : "btn-primary btn-sm"
+                    }
+                  >
                     {filled ? "Edit answers" : "Enter answers"}
                   </Link>
                 </div>
@@ -141,22 +158,16 @@ export default async function InternPage({ params }: PageProps<"/adviser/interns
           <div className="card">
             <h2 className="mb-1 font-semibold">Supervisor evaluation link</h2>
             <p className="mb-3 text-sm text-stone-600">
-              Send this private link to the training supervisor. It opens the Evaluation Instrument for Student-Intern without a login.
+              The student copies this private link and sends it to their training supervisor. It opens the Evaluation Instrument for Student-Intern without a login.
+              Message the student when they tell you they are near the end of the internship.
             </p>
             <div className="mb-3 rounded-lg bg-stone-50 px-3 py-2 font-mono text-xs break-all">{link}</div>
             <div className="flex flex-wrap items-center gap-2">
-              <ActionButton action={sendSupervisorLinkToStudent.bind(null, intern.id)} className="btn-primary btn-sm">
+              <ActionButton action={sendSupervisorLinkToStudent.bind(null, intern.id)} className="btn-secondary btn-sm">
                 Send link to student (Messages)
               </ActionButton>
-              <MailtoButton
-                href={mailto(intern.supervisorEmail, email.subject, email.body)}
-                onSent={markLinkSent.bind(null, intern.id)}
-                className="btn-secondary btn-sm"
-              >
-                Open email draft
-              </MailtoButton>
               <CopyButton text={link} />
-              <a href={link} target="_blank" className="btn-secondary btn-sm">
+              <a href={`/evaluate/${intern.supervisorToken}`} target="_blank" className="btn-secondary btn-sm">
                 Preview form
               </a>
               {intern.studentInternEval &&
@@ -173,8 +184,7 @@ export default async function InternPage({ params }: PageProps<"/adviser/interns
               </ActionButton>
             </div>
             <p className="mt-3 text-xs text-stone-500">
-              {intern.linkSentAt ? `Email draft opened ${formatDateTime(intern.linkSentAt)}. ` : "Not sent yet. "}
-              {!intern.supervisorEmail && "Add the supervisor’s email below so the draft is addressed automatically. "}
+              {intern.linkSentAt ? `Link sent in Messages ${formatDateTime(intern.linkSentAt)}. ` : ""}
               {intern.studentInternEval && (linkOpen ? "The supervisor can still edit their answers." : "Submitted — the link is now read-only.")}
             </p>
           </div>

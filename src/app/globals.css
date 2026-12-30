@@ -8,9 +8,18 @@
   --font-sans: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
 }
 
+html,
+body {
+  max-width: 100%;
+}
+
 body {
   background: #f6f5f3;
   color: #1f1f1f;
+}
+
+img {
+  max-width: 100%;
 }
 
 @utility card {

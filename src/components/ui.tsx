@@ -41,12 +41,12 @@ export function PageHeader({
           ← {back.label}
         </Link>
       )}
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+      <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
         <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-stone-900">{title}</h1>
-          {subtitle && <div className="mt-1 text-sm text-stone-600">{subtitle}</div>}
+          <h1 className="break-words text-xl font-semibold text-stone-900 sm:text-2xl">{title}</h1>
+          {subtitle && <div className="mt-1 break-words text-sm text-stone-600">{subtitle}</div>}
         </div>
-        {actions && <div className="flex shrink-0 flex-wrap items-center gap-2 lg:justify-end">{actions}</div>}
+        {actions && <div className="flex flex-wrap items-center gap-2 md:shrink-0 md:justify-end">{actions}</div>}
       </div>
     </div>
   );
@@ -72,23 +72,23 @@ export function AppShell({
   return (
     <div className="flex min-h-full flex-1 flex-col">
       <header className="bg-brand text-white shadow">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
-          <Link href="/" className="flex items-center gap-2.5">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 gap-y-2 px-3 py-3 sm:px-4 md:gap-x-6">
+          <Link href="/" className="flex min-w-0 items-center gap-2.5">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/forms/pup-logo.png" alt="" className="h-9 w-9" />
-            <span className="leading-tight">
-              <span className="block text-sm font-semibold">OJT Evaluation System</span>
-              <span className="block text-xs text-white/75">PUP Institute of Technology</span>
+            <img src="/ojt-logo.png" alt="" className="h-9 w-9 shrink-0 rounded-md sm:h-10 sm:w-10" />
+            <span className="min-w-0 leading-tight">
+              <span className="block truncate text-sm font-semibold">OJT Evaluation System</span>
+              <span className="block truncate text-xs text-white/75">PUP Institute of Technology</span>
             </span>
           </Link>
-          <nav className="flex flex-wrap gap-1">
+          <nav className="order-3 flex w-full flex-wrap gap-1 md:order-none md:w-auto">
             {nav.map((n) => (
               <Link key={n.href} href={n.href} className="rounded-md px-3 py-1.5 text-sm text-white/90 hover:bg-white/10">
                 {n.label}
               </Link>
             ))}
           </nav>
-          <div className="ml-auto flex items-center gap-3 text-sm">
+          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 text-sm md:gap-3">
             {submissionsHref && (
               <Link
                 href={submissionsHref}
@@ -115,17 +115,17 @@ export function AppShell({
                 )}
               </Link>
             )}
-            <Link href="/account" className="text-white/90 hover:underline">
+            <Link href="/account" className="max-w-[11rem] truncate text-white/90 hover:underline sm:max-w-none">
               {user.firstName} {user.lastName}
-              <span className="ml-1 text-white/60">({user.role === "ADVISER" ? "Adviser" : "Student"})</span>
+              <span className="ml-1 hidden text-white/60 sm:inline">({user.role === "ADVISER" ? "Adviser" : "Student"})</span>
             </Link>
-            <form action="/logout" method="post">
+            <form action="/logout" method="post" className="shrink-0">
               <button className="rounded-md border border-white/30 px-2.5 py-1 text-xs hover:bg-white/10">Log out</button>
             </form>
           </div>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8">{children}</main>
+      <main className="mx-auto w-full min-w-0 max-w-7xl flex-1 px-3 py-5 sm:px-4 sm:py-8">{children}</main>
     </div>
   );
 }

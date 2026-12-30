@@ -26,21 +26,23 @@ model User {
 }
 
 model College {
-  id        String    @id @default(cuid())
-  name      String    @unique // e.g. Institute of Technology
+  id        String      @id @default(cuid())
+  name      String      @unique // e.g. Institute of Technology
   shortName String // e.g. ITECH
   programs  Program[]
   sections  Section[]
-  createdAt DateTime  @default(now())
+  hteLinks  HteCollege[]
+  createdAt DateTime    @default(now())
 }
 
 model Program {
-  id        String   @id @default(cuid())
-  name      String   @unique // e.g. Diploma in Computer Engineering Technology
+  id        String       @id @default(cuid())
+  name      String       @unique // e.g. Diploma in Computer Engineering Technology
   shortName String? // e.g. DCPET
   collegeId String
-  college   College  @relation(fields: [collegeId], references: [id], onDelete: Cascade)
-  createdAt DateTime @default(now())
+  college   College      @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+  createdAt DateTime     @default(now())
+  hteLinks  HteProgram[]
 }
 
 model Section {
@@ -67,13 +69,41 @@ model Section {
 }
 
 model Hte {
-  id               String   @id @default(cuid())
-  name             String   @unique
+  id               String       @id @default(cuid())
+  name             String       @unique
   address          String?
   natureOfBusiness String?
+  visibleToAll     Boolean      @default(false) // show for every course and department
+  moaStatus        String? // WITH_MOA | WITHOUT_MOA | ON_PROCESS
+  dateNotarized    DateTime? // MOA Date Notarized; validates the HTE
+  moaValidity      String? // e.g. 3 years, or an expiry year such as 2026
+  moaExpiry        DateTime?
+  moaLink          String?
+  moaInactive      Boolean      @default(false) // adviser override: keep inactive even if the MOA is still valid
   interns          Intern[]
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  programs         HteProgram[]
+  colleges         HteCollege[]
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+}
+
+model HteProgram {
+  hteId     String
+  programId String
+  assigned  Boolean @default(true) // true = assigned course; false = also visible for this course
+  hte       Hte     @relation(fields: [hteId], references: [id], onDelete: Cascade)
+  program   Program @relation(fields: [programId], references: [id], onDelete: Cascade)
+
+  @@id([hteId, programId])
+}
+
+model HteCollege {
+  hteId     String
+  collegeId String
+  hte       Hte     @relation(fields: [hteId], references: [id], onDelete: Cascade)
+  college   College @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+
+  @@id([hteId, collegeId])
 }
 
 model Intern {

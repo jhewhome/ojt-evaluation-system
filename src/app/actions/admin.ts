@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { hashPassword, requireAdmin } from "@/lib/auth";
+import { isValidEmail } from "@/lib/validate";
 import type { ActionResult } from "@/components/action-form";
 
 const str = (fd: FormData, key: string) => String(fd.get(key) ?? "").trim();
@@ -15,6 +16,7 @@ export async function createAdviser(fd: FormData): Promise<ActionResult> {
   const password = String(fd.get("password") ?? "");
   const isAdmin = fd.get("isAdmin") === "on";
   if (!email || !firstName || !lastName) return { error: "Fill in email, first name, and last name." };
+  if (!isValidEmail(email)) return { error: "Enter a valid email address." };
   if (password.length < 8) return { error: "Temporary password must be at least 8 characters." };
   if (await db.user.findUnique({ where: { username: email } })) {
     return { error: "An account with that email already exists." };

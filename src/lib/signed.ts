@@ -17,7 +17,8 @@ export async function storeSigned(internId: string, form: FormKey, fd: FormData)
           "Please confirm that FINAL GRADE, SUMMARY OF GRADE, and all Signature over Full Name sections are filled in before uploading.",
       };
     }
-    const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+    const isPdf =
+      file.type === "application/pdf" || file.type === "" || file.name.toLowerCase().endsWith(".pdf");
     if (isPdf) {
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());

@@ -177,7 +177,7 @@ export function GradesheetTable({
           </span>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-4">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <div>
             <label className="label text-xs">Class Standing (%)</label>
             <input
@@ -235,7 +235,7 @@ export function GradesheetTable({
           Enter the <b>Grade Obtained</b> points from the Final Grade table (e.g. 27.4 of {wCs}, 30 of {wPf}, 36.6 of{" "}
           {wSup}). Leave <b>Training Supervisor</b> blank to compute it from the encoded Student-Intern evaluation.
         </p>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full max-w-full flex-wrap items-center gap-2">
           {dirty && (
             <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800">
               Unsaved changes
@@ -269,7 +269,8 @@ export function GradesheetTable({
       </div>
 
       <div className="card mt-6 overflow-x-auto p-0">
-        <table className="table text-xs">
+        <p className="px-3 pt-3 text-xs text-stone-500 md:hidden">Swipe sideways to enter every grade.</p>
+        <table className="table min-w-[860px] text-xs">
           <thead>
             <tr>
               <th>No.</th>

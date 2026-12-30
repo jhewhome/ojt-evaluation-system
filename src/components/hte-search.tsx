@@ -10,7 +10,19 @@ export type HteSuggestion = {
   natureOfBusiness: string | null;
 };
 
-export function HteSearch({ items, initialQuery }: { items: HteSuggestion[]; initialQuery: string }) {
+export function HteSearch({
+  items,
+  initialQuery,
+  collegeId = "",
+  program = "",
+  status = "",
+}: {
+  items: HteSuggestion[];
+  initialQuery: string;
+  collegeId?: string;
+  program?: string;
+  status?: string;
+}) {
   const router = useRouter();
   const [value, setValue] = useState(initialQuery);
   const [open, setOpen] = useState(false);
@@ -33,7 +45,13 @@ export function HteSearch({ items, initialQuery }: { items: HteSuggestion[]; ini
     const trimmed = q.trim();
     setOpen(false);
     setActive(-1);
-    router.push(trimmed ? `/adviser/htes?q=${encodeURIComponent(trimmed)}` : "/adviser/htes");
+    const params = new URLSearchParams();
+    if (trimmed) params.set("q", trimmed);
+    if (collegeId) params.set("college", collegeId);
+    if (program) params.set("program", program);
+    if (status) params.set("status", status);
+    const qs = params.toString();
+    router.push(qs ? `/adviser/htes?${qs}` : "/adviser/htes");
   }
 
   function pick(s: HteSuggestion) {
@@ -50,9 +68,9 @@ export function HteSearch({ items, initialQuery }: { items: HteSuggestion[]; ini
         if (showList && active >= 0 && suggestions[active]) pick(suggestions[active]);
         else submit(value);
       }}
-      className="flex items-center gap-2"
+      className="flex flex-wrap items-center gap-2"
     >
-      <div className="relative flex-1">
+      <div className="relative min-w-0 flex-1 basis-56">
         <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-stone-400">⌕</span>
         <input
           type="search"

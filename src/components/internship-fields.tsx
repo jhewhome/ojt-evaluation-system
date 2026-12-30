@@ -20,7 +20,7 @@ export function InternshipFields({ values, hteNames }: { values: Values; hteName
             <option key={n} value={n} />
           ))}
         </datalist>
-        <p className="hint">Pick from the list if the company is already there, so the name stays the same for every student.</p>
+        <p className="hint">The list shows active HTEs assigned or opened to this course. An HTE is active when its MOA Date Notarized is filled and the MOA has not expired.</p>
       </div>
       <div className="sm:col-span-2">
         <label className="label">HTE address</label>

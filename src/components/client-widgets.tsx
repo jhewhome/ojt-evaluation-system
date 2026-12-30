@@ -9,7 +9,19 @@ export function CopyButton({ text, label = "Copy link" }: { text: string; label?
       type="button"
       className="btn-secondary btn-sm"
       onClick={async () => {
-        await navigator.clipboard.writeText(text);
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch {
+          const area = document.createElement("textarea");
+          area.value = text;
+          area.setAttribute("readonly", "");
+          area.style.position = "fixed";
+          area.style.left = "-9999px";
+          document.body.appendChild(area);
+          area.select();
+          document.execCommand("copy");
+          area.remove();
+        }
         setCopied(true);
         setTimeout(() => setCopied(false), 1500);
       }}
@@ -109,8 +121,8 @@ export function WeightedRatings({
   let lastGroup = "";
 
   return (
-    <div className="overflow-hidden rounded-lg border border-stone-200">
-      <table className="table">
+    <div className="overflow-x-auto rounded-lg border border-stone-200">
+      <table className="table min-w-[520px]">
         <thead>
           <tr>
             <th>Criteria</th>

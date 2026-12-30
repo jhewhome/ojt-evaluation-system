@@ -15,6 +15,7 @@ export function ScaleTable({
   let index = 0;
   return (
     <div className="overflow-x-auto rounded-lg border border-stone-200">
+      <p className="px-3 pt-2 text-xs text-stone-500 md:hidden">Swipe sideways to rate each item.</p>
       <table className="w-full min-w-[640px] text-sm">
         {sections.map((section) => (
           <tbody key={section.title}>

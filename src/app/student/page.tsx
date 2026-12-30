@@ -1,19 +1,21 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { requireStudent } from "@/lib/auth";
-import { formStatus, internInclude } from "@/lib/data";
+import { formStatus, internInclude, supervisorLink } from "@/lib/data";
+import { listVisibleHteNames } from "@/lib/hte-list";
 import { FORM_LABELS, SLUG_OF, type FormKey } from "@/lib/forms";
 import { sendMessageToAdviser, studentUploadSigned, updateMyInternship } from "@/app/actions/student";
 import { ActionForm } from "@/components/action-form";
 import { InternshipFields } from "@/components/internship-fields";
 import { MessageThread } from "@/components/message-thread";
+import { CopyButton } from "@/components/client-widgets";
 import { SignedUploadForm } from "@/components/signed-upload";
 import { PageHeader, Pill, StatusBadge } from "@/components/ui";
 
 const FORMS: FormKey[] = ["STUDENT_INTERN", "TRAINING_SUPERVISOR", "HTE"];
 
 const WHO_FILLS: Record<FormKey, string> = {
-  STUDENT_INTERN: "Filled out by your training supervisor through the link your adviser emails them.",
+  STUDENT_INTERN: "Filled out by your training supervisor. Copy the link below and send it to them. No login is needed.",
   TRAINING_SUPERVISOR: "You fill this out about your training supervisor.",
   HTE: "You fill this out about your host training establishment.",
 };
@@ -35,7 +37,18 @@ export default async function StudentHome({ searchParams }: PageProps<"/student"
       data: { readAt: new Date() },
     });
   }
-  const hteNames = (await db.hte.findMany({ select: { name: true }, orderBy: { name: "asc" } })).map((h) => h.name);
+  const hteNamesByIntern = Object.fromEntries(
+    await Promise.all(
+      interns.map(async (intern) => [
+        intern.id,
+        await listVisibleHteNames({
+          program: intern.section.program,
+          collegeId: intern.section.collegeId,
+          keepName: intern.hte?.name,
+        }),
+      ]),
+    ),
+  ) as Record<string, string[]>;
 
   return (
     <>
@@ -112,6 +125,21 @@ export default async function StudentHome({ searchParams }: PageProps<"/student"
                         )}
                       </div>
 
+                      {form === "STUDENT_INTERN" && !upload && (intern.supervisorEditable || status === "NOT_STARTED") && (
+                        <div className="mt-4 rounded-lg border border-stone-200 bg-stone-50 p-3">
+                          <p className="text-sm font-medium text-stone-800">Link for your training supervisor</p>
+                          <p className="mt-1 text-xs text-stone-600">
+                            Send this private link to your supervisor. It opens your Evaluation Instrument for Student-Intern without a login.
+                          </p>
+                          <div className="mt-2 break-all rounded-md bg-white px-3 py-2 font-mono text-xs text-stone-700">
+                            {supervisorLink(intern)}
+                          </div>
+                          <div className="mt-2">
+                            <CopyButton text={supervisorLink(intern)} label="Copy supervisor link" />
+                          </div>
+                        </div>
+                      )}
+
                       {status !== "NOT_STARTED" && (
                         <div className="mt-4 rounded-lg bg-stone-50 p-3 text-sm">
                           {upload ? (
@@ -147,11 +175,11 @@ export default async function StudentHome({ searchParams }: PageProps<"/student"
                     {needsDetails && <Pill tone="amber">Please complete</Pill>}
                   </div>
                   <p className="mb-4 text-sm text-stone-600">
-                    Your adviser uses your supervisor’s email to send them the evaluation link. These details are also printed on your forms.
+                    These details are printed on your forms. Copy the supervisor evaluation link on this page and send it to your training supervisor.
                   </p>
                   <ActionForm action={updateMyInternship.bind(null, intern.id)} className="space-y-3">
                     <InternshipFields
-                      hteNames={hteNames}
+                      hteNames={hteNamesByIntern[intern.id] ?? []}
                       values={{
                         hteName: intern.hte?.name,
                         hteAddress: intern.hte?.address,

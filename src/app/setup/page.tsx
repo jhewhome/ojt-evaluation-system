@@ -12,7 +12,7 @@ export default async function SetupPage() {
   return (
     <AuthCard title="Create the adviser account" subtitle="This is a one-time setup. You will log in with this email.">
       <ActionForm action={setupAdviser} className="space-y-4">
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
             <label className="label">First name</label>
             <input name="firstName" className="input" required />

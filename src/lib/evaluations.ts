@@ -1,6 +1,7 @@
 import "server-only";
 import { HTE_ITEMS, STUDENT_INTERN_ITEMS, TRAINING_SUPERVISOR_COUNT } from "./forms";
 import { db } from "./db";
+import { isValidEmail } from "./validate";
 
 const str = (fd: FormData, key: string) => String(fd.get(key) ?? "").trim();
 
@@ -33,7 +34,9 @@ export function parseStudentInternEval(fd: FormData): Parsed<{
   const evaluatorEmail = str(fd, "evaluatorEmail");
   const date = str(fd, "evaluationDate");
   if (!evaluatorName || !evaluatorPosition || !evaluatorEmail) return { error: "Fill in your name, position, and email address." };
-  const evaluationDate = date ? new Date(`${date}T00:00:00`) : new Date();
+  if (!isValidEmail(evaluatorEmail)) return { error: "Enter a valid evaluator email address." };
+  if (!date) return { error: "Enter the date of evaluation." };
+  const evaluationDate = new Date(`${date}T00:00:00`);
   if (Number.isNaN(evaluationDate.getTime())) return { error: "Enter a valid date of evaluation." };
   const signature = str(fd, "signature");
   if (signature && !signature.startsWith("data:image/png;base64,")) return { error: "The signature could not be read. Clear it and sign again." };
@@ -70,7 +73,8 @@ export function parseSupervisorEval(
   const r = parseScale(fd, TRAINING_SUPERVISOR_COUNT, (i) => `item ${i + 1}`);
   if ("error" in r) return { error: r.error! };
   const dateStr = str(fd, "evaluationDate");
-  const evaluationDate = dateStr ? new Date(`${dateStr}T00:00:00`) : new Date();
+  if (!dateStr) return { error: "Enter the date of evaluation." };
+  const evaluationDate = new Date(`${dateStr}T00:00:00`);
   if (Number.isNaN(evaluationDate.getTime())) return { error: "Enter a valid date of evaluation." };
   return { data: { ratings: [...r.ratings], remarks: [...r.remarks], comments: str(fd, "comments"), evaluationDate } };
 }

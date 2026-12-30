@@ -4,6 +4,8 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireStudent } from "@/lib/auth";
 import { findOrCreateHte, parseHteEval, parseStudentInternEval, parseSupervisorEval } from "@/lib/evaluations";
+import { assignHteForInternProgram } from "@/lib/hte-visibility";
+import { parseOptionalEmail } from "@/lib/validate";
 import { storeSigned } from "@/lib/signed";
 import type { FormKey } from "@/lib/forms";
 import type { ActionResult } from "@/components/action-form";
@@ -24,6 +26,8 @@ export async function updateMyInternship(internId: string, fd: FormData): Promis
   const intern = await myIntern(internId);
   const hteName = str(fd, "hteName");
   if (!hteName) return { error: "Enter the name of your Host Training Establishment." };
+  const supervisorEmail = parseOptionalEmail(opt(fd, "supervisorEmail"), "supervisor email");
+  if ("error" in supervisorEmail) return { error: supervisorEmail.error };
   const hteId = await findOrCreateHte(hteName);
   if (hteId) {
     const address = opt(fd, "hteAddress");
@@ -32,6 +36,7 @@ export async function updateMyInternship(internId: string, fd: FormData): Promis
       where: { id: hteId },
       data: { ...(address ? { address } : {}), ...(nature ? { natureOfBusiness: nature } : {}) },
     });
+    await assignHteForInternProgram(hteId, intern.section.program);
   }
   await db.intern.update({
     where: { id: intern.id },
@@ -40,7 +45,7 @@ export async function updateMyInternship(internId: string, fd: FormData): Promis
       jobDescription: opt(fd, "jobDescription"),
       supervisorName: opt(fd, "supervisorName"),
       supervisorPosition: opt(fd, "supervisorPosition"),
-      supervisorEmail: opt(fd, "supervisorEmail"),
+      supervisorEmail: supervisorEmail.email,
     },
   });
   revalidatePath("/student");
@@ -103,6 +108,8 @@ export async function submitSupervisorEval(internId: string, fd: FormData): Prom
 export async function submitHteEval(internId: string, fd: FormData): Promise<ActionResult> {
   const intern = await myIntern(internId);
   if (isSigned(intern, "HTE")) return { error: "This evaluation already has a signed copy and can no longer be edited." };
+  const hteName = str(fd, "hteName");
+  if (!hteName) return { error: "Enter the name of your Host Training Establishment." };
   const parsed = parseHteEval(fd);
   if ("error" in parsed) return { error: parsed.error };
   const data = {
@@ -113,7 +120,6 @@ export async function submitHteEval(internId: string, fd: FormData): Promise<Act
     recommendations: parsed.data.recommendations || null,
   };
   await db.hteEvaluation.upsert({ where: { internId }, create: { internId, ...data }, update: data });
-  const hteName = str(fd, "hteName");
   const hteAddress = opt(fd, "hteAddress");
   const hteNature = opt(fd, "hteNatureOfBusiness");
   if (hteName) {
@@ -129,6 +135,7 @@ export async function submitHteEval(internId: string, fd: FormData): Promise<Act
           },
         });
       }
+      await assignHteForInternProgram(hteId, intern.section.program);
     }
   }
   revalidatePath("/student");

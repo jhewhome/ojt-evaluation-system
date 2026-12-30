@@ -2,6 +2,7 @@
 
 import { db } from "@/lib/db";
 import { createSession, getSessionUser, hashPassword, verifyPassword } from "@/lib/auth";
+import { isValidEmail } from "@/lib/validate";
 import type { ActionResult } from "@/components/action-form";
 
 const str = (fd: FormData, key: string) => String(fd.get(key) ?? "").trim();
@@ -38,6 +39,7 @@ export async function setupAdviser(fd: FormData): Promise<ActionResult> {
   const lastName = str(fd, "lastName");
   const password = String(fd.get("password") ?? "");
   if (!email || !firstName || !lastName) return { error: "Fill in your name and email." };
+  if (!isValidEmail(email)) return { error: "Enter a valid email address." };
   if (password.length < 8) return { error: "Use a password with at least 8 characters." };
   const user = await db.user.create({
     data: { role: "ADVISER", isAdmin: true, username: email, email, firstName, lastName, passwordHash: await hashPassword(password) },

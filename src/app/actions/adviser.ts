@@ -4,10 +4,28 @@ import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { hashPassword, newToken, requireAdviser } from "@/lib/auth";
-import { appUrl, supervisorLink } from "@/lib/data";
+import { publicAppUrl, supervisorLink } from "@/lib/data";
 import { findOrCreateHte, parseHteEval, parseStudentInternEval, parseSupervisorEval } from "@/lib/evaluations";
+import { ensureDefaultCatalog } from "@/lib/catalog";
+import {
+  mergeMoaFields,
+  moaFromForm,
+  normalizeMoaStatus,
+  parseMoaDate,
+  resolveMoaExpiry,
+  type MoaFields,
+} from "@/lib/hte-moa";
+import {
+  assignHteForInternProgram,
+  assignHteToProgram,
+  copyHteVisibility,
+  matchProgramsFromCourse,
+  mergeHteVisibilityFromForm,
+  saveHteVisibility,
+} from "@/lib/hte-visibility";
 import { loginDetailsEmail } from "@/lib/mail";
 import { isSmtpConfigured, sendMail } from "@/lib/mailer";
+import { parseOptionalEmail } from "@/lib/validate";
 import { deleteUpload } from "@/lib/storage";
 import { storeSigned } from "@/lib/signed";
 import { parseStudentFile } from "@/lib/student-import";
@@ -100,6 +118,9 @@ function generateTempPassword(length = 8) {
 type NewStudent = { studentNumber: string; lastName: string; firstName: string; middleName: string | null; email: string | null };
 
 async function enrollStudent(sectionId: string, s: NewStudent) {
+  const emailCheck = parseOptionalEmail(s.email, "student email");
+  if ("error" in emailCheck) throw new Error(emailCheck.error);
+  s.email = emailCheck.email;
   const username = s.studentNumber.toUpperCase();
   let user = await db.user.findUnique({ where: { username } });
   let created = false;
@@ -138,6 +159,9 @@ export async function addStudent(sectionId: string, fd: FormData): Promise<Actio
     email: opt(fd, "email"),
   };
   if (!s.studentNumber || !s.lastName || !s.firstName) return { error: "Student number, last name, and first name are required." };
+  const emailCheck = parseOptionalEmail(s.email, "student email");
+  if ("error" in emailCheck) return { error: emailCheck.error };
+  s.email = emailCheck.email;
   try {
     const r = await enrollStudent(sectionId, s);
     revalidatePath(`/adviser/sections/${sectionId}`);
@@ -173,8 +197,13 @@ export async function bulkAddStudents(sectionId: string, fd: FormData): Promise<
       if (i > 0 || !/student\s*n/i.test(studentNumber ?? "")) problems.push(`Row ${i + 1}: missing student number, last name, or first name.`);
       continue;
     }
+    const emailCheck = parseOptionalEmail(email || null, "student email");
+    if ("error" in emailCheck) {
+      problems.push(`Row ${i + 1}: ${emailCheck.error}`);
+      continue;
+    }
     try {
-      const r = await enrollStudent(sectionId, { studentNumber, lastName, firstName, middleName: middleName || null, email: email || null });
+      const r = await enrollStudent(sectionId, { studentNumber, lastName, firstName, middleName: middleName || null, email: emailCheck.email });
       if (r.enrolled) added++;
       else skipped++;
     } catch (e) {
@@ -219,6 +248,13 @@ export async function importStudentsFile(sectionId: string, fd: FormData): Promi
 
 export async function updateIntern(internId: string, fd: FormData): Promise<ActionResult> {
   const intern = await ownedIntern(internId);
+  const lastName = str(fd, "lastName");
+  const firstName = str(fd, "firstName");
+  if (!lastName || !firstName) return { error: "First name and last name are required." };
+  const studentEmail = parseOptionalEmail(opt(fd, "email"), "student email");
+  if ("error" in studentEmail) return { error: studentEmail.error };
+  const supervisorEmail = parseOptionalEmail(opt(fd, "supervisorEmail"), "supervisor email");
+  if ("error" in supervisorEmail) return { error: supervisorEmail.error };
   const hteName = str(fd, "hteName");
   const hteId = hteName ? await findOrCreateHte(hteName) : null;
   if (hteId) {
@@ -228,15 +264,16 @@ export async function updateIntern(internId: string, fd: FormData): Promise<Acti
       where: { id: hteId },
       data: { ...(address ? { address } : {}), ...(nature ? { natureOfBusiness: nature } : {}) },
     });
+    await assignHteForInternProgram(hteId, intern.section.program);
   }
   await db.$transaction([
     db.user.update({
       where: { id: intern.userId },
       data: {
-        lastName: str(fd, "lastName") || intern.user.lastName,
-        firstName: str(fd, "firstName") || intern.user.firstName,
+        lastName,
+        firstName,
         middleName: opt(fd, "middleName"),
-        email: opt(fd, "email"),
+        email: studentEmail.email,
       },
     }),
     db.intern.update({
@@ -246,7 +283,7 @@ export async function updateIntern(internId: string, fd: FormData): Promise<Acti
         jobDescription: opt(fd, "jobDescription"),
         supervisorName: opt(fd, "supervisorName"),
         supervisorPosition: opt(fd, "supervisorPosition"),
-        supervisorEmail: opt(fd, "supervisorEmail"),
+        supervisorEmail: supervisorEmail.email,
         status: ["ONGOING", "COMPLETED", "DROPPED"].includes(str(fd, "status")) ? str(fd, "status") : intern.status,
         portfolioSubmitted: fd.get("portfolioSubmitted") === "on",
       },
@@ -341,12 +378,6 @@ export async function sendSupervisorLinkToStudent(internId: string): Promise<Act
   return { ok: "Supervisor evaluation link sent to the student via Messages." };
 }
 
-export async function markLinkSent(internId: string): Promise<ActionResult> {
-  await ownedIntern(internId);
-  await db.intern.update({ where: { id: internId }, data: { linkSentAt: new Date() } });
-  revalidatePath(`/adviser/interns/${internId}`);
-}
-
 export async function regenerateLink(internId: string): Promise<ActionResult> {
   await ownedIntern(internId);
   await db.intern.update({ where: { id: internId }, data: { supervisorToken: newToken(), linkSentAt: null } });
@@ -435,6 +466,8 @@ export async function adviserSaveSupervisorEval(internId: string, fd: FormData):
 export async function adviserSaveHteEval(internId: string, fd: FormData): Promise<ActionResult> {
   const intern = await ownedIntern(internId);
   try {
+    const hteName = str(fd, "hteName");
+    if (!hteName) return { error: "Enter the name of the Host Training Establishment." };
     const parsed = parseHteEval(fd);
     if ("error" in parsed) return { error: parsed.error };
     const p = parsed.data;
@@ -446,23 +479,21 @@ export async function adviserSaveHteEval(internId: string, fd: FormData): Promis
       recommendations: p.recommendations || null,
     };
     await db.hteEvaluation.upsert({ where: { internId }, create: { internId, ...data }, update: data });
-    const hteName = str(fd, "hteName");
     const hteAddress = opt(fd, "hteAddress");
     const hteNature = opt(fd, "hteNatureOfBusiness");
-    if (hteName) {
-      const hteId = await findOrCreateHte(hteName);
-      if (hteId) {
-        await db.intern.update({ where: { id: internId }, data: { hteId } });
-        if (hteAddress !== null || hteNature !== null) {
-          await db.hte.update({
-            where: { id: hteId },
-            data: {
-              ...(hteAddress !== null ? { address: hteAddress } : {}),
-              ...(hteNature !== null ? { natureOfBusiness: hteNature } : {}),
-            },
-          });
-        }
+    const hteId = await findOrCreateHte(hteName);
+    if (hteId) {
+      await db.intern.update({ where: { id: internId }, data: { hteId } });
+      if (hteAddress !== null || hteNature !== null) {
+        await db.hte.update({
+          where: { id: hteId },
+          data: {
+            ...(hteAddress !== null ? { address: hteAddress } : {}),
+            ...(hteNature !== null ? { natureOfBusiness: hteNature } : {}),
+          },
+        });
       }
+      await assignHteForInternProgram(hteId, intern.section.program);
     }
     revalidatePath(`/adviser/interns/${internId}`);
     revalidatePath(`/adviser/sections/${intern.sectionId}`);
@@ -501,8 +532,7 @@ export async function resetAndEmailStudentPassword(internId: string): Promise<Ac
     studentName: intern.user.firstName,
     studentNumber: intern.user.username,
     tempPassword,
-    appUrl: appUrl(),
-    adviserName: `${adviser.firstName} ${adviser.lastName}`,
+    appUrl: publicAppUrl(),
   });
   try {
     await sendMail({ to: intern.user.email, subject: msg.subject, text: msg.body, replyTo: adviser.email });
@@ -524,8 +554,7 @@ export async function sendStudentLoginEmail(internId: string): Promise<ActionRes
     studentName: intern.user.firstName,
     studentNumber: intern.user.username,
     tempPassword: intern.user.tempPassword,
-    appUrl: appUrl(),
-    adviserName: `${adviser.firstName} ${adviser.lastName}`,
+    appUrl: publicAppUrl(),
   });
   try {
     await sendMail({ to: intern.user.email, subject: msg.subject, text: msg.body, replyTo: adviser.email });
@@ -558,8 +587,7 @@ export async function sendAllSectionLoginEmails(sectionId: string): Promise<Acti
 
   let sent = 0;
   const failed: string[] = [];
-  const adviserName = `${adviser.firstName} ${adviser.lastName}`;
-  const url = appUrl();
+  const url = publicAppUrl();
 
   for (const intern of pending) {
     let tempPassword = intern.user.tempPassword;
@@ -575,7 +603,6 @@ export async function sendAllSectionLoginEmails(sectionId: string): Promise<Acti
       studentNumber: intern.user.username,
       tempPassword,
       appUrl: url,
-      adviserName,
     });
     try {
       await sendMail({ to: intern.user.email!, subject: msg.subject, text: msg.body, replyTo: adviser.email });
@@ -588,6 +615,7 @@ export async function sendAllSectionLoginEmails(sectionId: string): Promise<Acti
   const parts = [`Sent login details to ${sent} student${sent === 1 ? "" : "s"}.`];
   if (missingEmail) parts.push(`${missingEmail} skipped (no email on file).`);
   if (failed.length) parts.push(`${failed.length} failed (${failed.slice(0, 3).join(", ")}${failed.length > 3 ? "…" : ""}).`);
+  revalidatePath(`/adviser/sections/${section.id}`);
   return sent > 0 ? { ok: parts.join(" ") } : { error: parts.join(" ") };
 }
 
@@ -621,14 +649,28 @@ export async function createHte(fd: FormData): Promise<ActionResult> {
   await requireAdviser();
   const name = str(fd, "name").replace(/\s+/g, " ");
   if (!name) return { error: "The HTE name is required." };
+  const beforeCount = await db.hte.count();
   const existing = await findOrCreateHte(name);
   if (!existing) return { error: "The HTE name is required." };
+  const isNew = (await db.hte.count()) > beforeCount;
   const hte = await db.hte.findUnique({ where: { id: existing } });
-  if (hte && (opt(fd, "address") || opt(fd, "natureOfBusiness"))) {
+  const moa = moaFromForm(fd);
+  if (hte) {
     await db.hte.update({
       where: { id: existing },
-      data: { address: hte.address ?? opt(fd, "address"), natureOfBusiness: hte.natureOfBusiness ?? opt(fd, "natureOfBusiness") },
+      data: {
+        address: isNew ? opt(fd, "address") : (hte.address ?? opt(fd, "address")),
+        natureOfBusiness: isNew ? opt(fd, "natureOfBusiness") : (hte.natureOfBusiness ?? opt(fd, "natureOfBusiness")),
+        ...(isNew ? moa : mergeMoaFields(hte, { ...moa, moaInactive: hte.moaInactive || moa.moaInactive })),
+        moaInactive: isNew ? moa.moaInactive : hte.moaInactive || moa.moaInactive,
+      },
     });
+  }
+  try {
+    if (isNew) await saveHteVisibility(existing, fd);
+    else await mergeHteVisibilityFromForm(existing, fd);
+  } catch (e) {
+    return { error: (e as Error).message };
   }
   revalidatePath("/adviser/htes");
   return { ok: `Saved "${hte?.name ?? name}" to the HTE directory.` };
@@ -638,26 +680,60 @@ export async function createHte(fd: FormData): Promise<ActionResult> {
  * Imports HTEs from an Excel (.xlsx) or CSV (.csv) list.
  * The first column is the HTE name. Optional "Address" and "Nature of business" columns are read when the header row names them.
  */
-type HteRow = { name: string; address: string | null; natureOfBusiness: string | null };
+type HteRow = {
+  name: string;
+  address: string | null;
+  natureOfBusiness: string | null;
+  course: string | null;
+  moaStatus: string | null;
+  dateNotarized: string | null;
+  moaValidity: string | null;
+  moaExpiry: string | null;
+  moaLink: string | null;
+};
 
 /**
  * Reads one tab. A header row naming an HTE/company column is required, except for
  * CSV files (allowNoHeader), where the first column is taken as the name.
  * Returns null when the tab has no usable HTE table (for example a cover or notes sheet).
  */
+function findHteNameCol(header: string[]) {
+  const company = header.findIndex(
+    (h) => /(company|establishment)/.test(h) && !/(contact|email|address|person)/.test(h),
+  );
+  if (company >= 0) return company;
+  const namedHte = header.findIndex((h) => /\bhte\b/.test(h) && /(name|company)/.test(h));
+  if (namedHte >= 0) return namedHte;
+  return header.findIndex(
+    (h) => /(name|hte|company|establishment)/.test(h) && !/(student|supervisor|contact|person|email|course)/.test(h),
+  );
+}
+
 function parseHteRows(rows: string[][], allowNoHeader: boolean): HteRow[] | null {
   let nameCol = 0;
   let addressCol = -1;
   let natureCol = -1;
+  let courseCol = -1;
+  let moaStatusCol = -1;
+  let notarizedCol = -1;
+  let validityCol = -1;
+  let expiryCol = -1;
+  let moaLinkCol = -1;
   let start = -1;
-  for (let i = 0; i < Math.min(10, rows.length); i++) {
+  for (let i = 0; i < Math.min(12, rows.length); i++) {
     const header = rows[i].map((c) => c.toLowerCase());
-    const idx = header.findIndex((h) => /hte|name|company|establishment/.test(h));
+    const idx = findHteNameCol(header);
     if (idx >= 0) {
       start = i + 1;
       nameCol = idx;
       addressCol = header.findIndex((h) => h.includes("address") && !h.includes("email"));
       natureCol = header.findIndex((h) => h.includes("nature") || h.includes("business"));
+      courseCol = header.findIndex((h) => h === "course" || /(^|\s)course(\s|$)/.test(h));
+      moaStatusCol = header.findIndex((h) => h.includes("moa status") || h === "moa");
+      notarizedCol = header.findIndex((h) => h.includes("date notarized") || h.includes("notarized"));
+      validityCol = header.findIndex((h) => h.includes("validity"));
+      expiryCol = header.findIndex((h) => h.includes("expiry"));
+      moaLinkCol = header.findIndex((h) => (h.includes("scanned") && h.includes("moa")) || h.includes("link to scanned"));
       break;
     }
   }
@@ -673,6 +749,12 @@ function parseHteRows(rows: string[][], allowNoHeader: boolean): HteRow[] | null
       name,
       address: addressCol >= 0 ? (r[addressCol] ?? "").trim() || null : null,
       natureOfBusiness: natureCol >= 0 ? (r[natureCol] ?? "").trim() || null : null,
+      course: courseCol >= 0 ? (r[courseCol] ?? "").replace(/\s+/g, " ").trim() || null : null,
+      moaStatus: moaStatusCol >= 0 ? (r[moaStatusCol] ?? "").trim() || null : null,
+      dateNotarized: notarizedCol >= 0 ? (r[notarizedCol] ?? "").trim() || null : null,
+      moaValidity: validityCol >= 0 ? (r[validityCol] ?? "").trim() || null : null,
+      moaExpiry: expiryCol >= 0 ? (r[expiryCol] ?? "").trim() || null : null,
+      moaLink: moaLinkCol >= 0 ? (r[moaLinkCol] ?? "").trim() || null : null,
     });
   }
   return out;
@@ -680,14 +762,46 @@ function parseHteRows(rows: string[][], allowNoHeader: boolean): HteRow[] | null
 
 function cellToText(v: unknown): string {
   if (v == null) return "";
+  if (v instanceof Date && !Number.isNaN(v.getTime())) {
+    const utcDateOnly = v.getUTCHours() === 0 && v.getUTCMinutes() === 0 && v.getUTCSeconds() === 0;
+    const y = utcDateOnly ? v.getUTCFullYear() : v.getFullYear();
+    const m = String((utcDateOnly ? v.getUTCMonth() : v.getMonth()) + 1).padStart(2, "0");
+    const d = String(utcDateOnly ? v.getUTCDate() : v.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
   if (typeof v === "object") {
     if ("richText" in v && Array.isArray((v as { richText: { text?: string }[] }).richText)) {
       return (v as { richText: { text?: string }[] }).richText.map((r) => r.text ?? "").join("");
     }
     if ("text" in v) return String((v as { text: unknown }).text ?? "");
-    if ("result" in v) return String((v as { result: unknown }).result ?? "");
+    if ("result" in v) return cellToText((v as { result: unknown }).result);
   }
   return String(v);
+}
+
+function importedMoa(row: HteRow): MoaFields {
+  const dateNotarized = parseMoaDate(row.dateNotarized);
+  return {
+    moaStatus: normalizeMoaStatus(row.moaStatus),
+    dateNotarized,
+    moaValidity: row.moaValidity,
+    moaExpiry: resolveMoaExpiry({ dateNotarized, validity: row.moaValidity, expiryText: row.moaExpiry }),
+    moaLink: row.moaLink,
+    moaInactive: false,
+  };
+}
+
+async function copyMoaToTarget(fromId: string, toId: string) {
+  const [from, to] = await Promise.all([
+    db.hte.findUnique({ where: { id: fromId } }),
+    db.hte.findUnique({ where: { id: toId } }),
+  ]);
+  if (!from || !to) return;
+  const merged = mergeMoaFields(to, from);
+  await db.hte.update({
+    where: { id: toId },
+    data: { ...merged, moaInactive: to.moaInactive || from.moaInactive },
+  });
 }
 
 export async function importHtes(fd: FormData): Promise<ActionResult> {
@@ -713,7 +827,8 @@ export async function importHtes(fd: FormData): Promise<ActionResult> {
         const sheetRows: string[][] = [];
         ws.eachRow((row) => {
           const cells: string[] = [];
-          for (let c = 1; c <= Math.max(3, row.cellCount); c++) {
+          const lastCol = Math.max(row.cellCount, ws.columnCount || 0, 20);
+          for (let c = 1; c <= lastCol; c++) {
             cells.push(cellToText(row.getCell(c).value).trim());
           }
           if (cells.some(Boolean)) sheetRows.push(cells);
@@ -762,8 +877,12 @@ export async function importHtes(fd: FormData): Promise<ActionResult> {
     return { error: "No HTE names were found. Each tab needs a header row with a “Company Name” or “HTE” column." };
   }
 
+  await ensureDefaultCatalog();
+  const programs = await db.program.findMany({ select: { id: true, name: true, shortName: true, collegeId: true } });
   let added = 0;
   let existed = 0;
+  let assigned = 0;
+  const unmatchedCourses = new Set<string>();
   for (const p of parsed) {
     const before = await db.hte.count();
     const id = await findOrCreateHte(p.name);
@@ -779,11 +898,30 @@ export async function importHtes(fd: FormData): Promise<ActionResult> {
         });
       }
     }
+    if (p.course) {
+      const matched = matchProgramsFromCourse(p.course, programs);
+      if (matched.length) {
+        for (const program of matched) await assignHteToProgram(id, program.id);
+        assigned++;
+      } else unmatchedCourses.add(p.course);
+    }
+    const imported = importedMoa(p);
+    if (imported.dateNotarized || imported.moaStatus || imported.moaValidity || imported.moaExpiry || imported.moaLink) {
+      const hte = await db.hte.findUnique({ where: { id } });
+      if (hte) {
+        const merged = mergeMoaFields(hte, imported);
+        await db.hte.update({ where: { id }, data: { ...merged, moaInactive: hte.moaInactive } });
+      }
+    }
   }
   revalidatePath("/adviser/htes");
   const skippedNote = skippedTabs.length ? ` Skipped tabs with no HTE table: ${skippedTabs.join(", ")}.` : "";
+  const assignedNote = assigned ? ` Assigned a course on ${assigned} row(s).` : "";
+  const unmatchedNote = unmatchedCourses.size
+    ? ` Unmatched COURSE values: ${[...unmatchedCourses].slice(0, 5).join(", ")}.`
+    : "";
   return {
-    ok: `Imported ${parsed.length} row(s) from ${tabSummary.length} tab(s) — ${tabSummary.join(", ")}: ${added} new HTE(s) added, ${existed} already in the directory.${skippedNote}`,
+    ok: `Imported ${parsed.length} row(s) from ${tabSummary.length} tab(s) — ${tabSummary.join(", ")}: ${added} new HTE(s) added, ${existed} already in the directory.${assignedNote}${unmatchedNote}${skippedNote}`,
   };
 }
 
@@ -793,7 +931,15 @@ export async function updateHte(hteId: string, fd: FormData): Promise<ActionResu
   if (!name) return { error: "The HTE name is required." };
   const clash = await db.hte.findFirst({ where: { name, NOT: { id: hteId } } });
   if (clash) return { error: "Another HTE already uses that name. Use “Merge into” instead." };
-  await db.hte.update({ where: { id: hteId }, data: { name, address: opt(fd, "address"), natureOfBusiness: opt(fd, "natureOfBusiness") } });
+  await db.hte.update({
+    where: { id: hteId },
+    data: { name, address: opt(fd, "address"), natureOfBusiness: opt(fd, "natureOfBusiness"), ...moaFromForm(fd) },
+  });
+  try {
+    await saveHteVisibility(hteId, fd);
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
   revalidatePath("/adviser/htes");
   return { ok: "Saved." };
 }
@@ -802,6 +948,8 @@ export async function mergeHte(sourceId: string, fd: FormData): Promise<ActionRe
   await requireAdviser();
   const targetId = str(fd, "targetId");
   if (!targetId || targetId === sourceId) return { error: "Choose a different HTE to merge into." };
+  await copyHteVisibility(sourceId, targetId);
+  await copyMoaToTarget(sourceId, targetId);
   await db.$transaction([
     db.intern.updateMany({ where: { hteId: sourceId }, data: { hteId: targetId } }),
     db.hte.delete({ where: { id: sourceId } }),
@@ -839,6 +987,10 @@ export async function mergeDuplicateHtes(): Promise<ActionResult> {
     group.sort((a, b) => b._count.interns - a._count.interns || a.id.localeCompare(b.id));
     const [primary, ...dupes] = group;
     const dupeIds = dupes.map((d) => d.id);
+    for (const dupeId of dupeIds) {
+      await copyHteVisibility(dupeId, primary.id);
+      await copyMoaToTarget(dupeId, primary.id);
+    }
     await db.$transaction([
       db.intern.updateMany({ where: { hteId: { in: dupeIds } }, data: { hteId: primary.id } }),
       db.hte.deleteMany({ where: { id: { in: dupeIds } } }),

@@ -67,15 +67,17 @@ export default async function SectionPage({ params, searchParams }: PageProps<"/
         }
         actions={
           <div className="flex flex-wrap justify-end gap-2">
-            {pendingEmailCount > 0 && (
-              <ActionButton
-                action={sendAllSectionLoginEmails.bind(null, section.id)}
-                confirm={`Send login emails to all ${pendingEmailCount} student${pendingEmailCount === 1 ? "" : "s"} in ${section.name} who haven't logged in yet? Students without a saved temporary password get a new one.`}
-                className="btn border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
-              >
-                Send login emails ({pendingEmailCount})
-              </ActionButton>
-            )}
+            <ActionButton
+              action={sendAllSectionLoginEmails.bind(null, section.id)}
+              confirm={
+                pendingEmailCount > 0
+                  ? `Send login details to all ${pendingEmailCount} student${pendingEmailCount === 1 ? "" : "s"} in ${section.name} who haven't set their own password yet? Students without a saved temporary password get a new one.`
+                  : `No student in ${section.name} still needs a temporary password. Send anyway?`
+              }
+              className="btn border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+            >
+              Send login emails{pendingEmailCount > 0 ? ` (${pendingEmailCount})` : ""}
+            </ActionButton>
             <Link
               href={`/adviser/sections/${section.id}/grades`}
               className="btn border border-sky-300 bg-sky-50 text-sky-900 hover:bg-sky-100"
@@ -145,7 +147,8 @@ export default async function SectionPage({ params, searchParams }: PageProps<"/
       </div>
 
       <div className="card mb-8 overflow-x-auto p-0">
-        <table className="table">
+        <p className="px-3 pt-3 text-xs text-stone-500 md:hidden">Swipe sideways to see every column.</p>
+        <table className="table min-w-[760px]">
           <thead>
             <tr>
               <th className="w-10">No.</th>

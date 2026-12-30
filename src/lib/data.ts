@@ -55,6 +55,11 @@ export function appUrl() {
   return (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
 }
 
+/** Address students and supervisors can open. Local testing still emails the live site. */
+export function publicAppUrl() {
+  return (process.env.PUBLIC_APP_URL || process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
+}
+
 export function supervisorLink(intern: { supervisorToken: string }) {
-  return `${appUrl()}/evaluate/${intern.supervisorToken}`;
+  return `${publicAppUrl()}/evaluate/${intern.supervisorToken}`;
 }

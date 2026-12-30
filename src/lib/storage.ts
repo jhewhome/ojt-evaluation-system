@@ -13,8 +13,17 @@ export const ALLOWED_UPLOADS: Record<string, string> = {
 
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
+const EXT_TO_MIME: Record<string, string> = {
+  ".pdf": "application/pdf",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+};
+
 export async function saveUpload(file: File) {
-  const ext = ALLOWED_UPLOADS[file.type];
+  const fromName = path.extname(file.name).toLowerCase();
+  const mime = ALLOWED_UPLOADS[file.type] ? file.type : EXT_TO_MIME[fromName];
+  const ext = mime ? ALLOWED_UPLOADS[mime] : undefined;
   if (!ext) throw new Error("Upload a PDF, JPG, or PNG file.");
   if (file.size > MAX_UPLOAD_BYTES) throw new Error("The file is larger than 10 MB.");
   await fs.mkdir(ROOT, { recursive: true });

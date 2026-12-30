@@ -135,7 +135,7 @@ export default async function AdviserEnterEvaluationPage({
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
                   <label className="label">Name of Host Training Establishment (HTE)</label>
-                  <input name="hteName" className="input" defaultValue={intern.hte?.name ?? ""} />
+                  <input name="hteName" className="input" defaultValue={intern.hte?.name ?? ""} required />
                 </div>
                 <div>
                   <label className="label">Nature of Business</label>

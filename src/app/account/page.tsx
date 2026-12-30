@@ -23,7 +23,7 @@ export default async function AccountPage() {
       {!user.mustChangePassword && user.role === "STUDENT" && (
         <div className="card mb-6 max-w-md space-y-3">
           <h2 className="font-semibold">Student details</h2>
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+          <dl className="grid grid-cols-1 gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
             <div>
               <dt className="text-xs text-stone-500">Student number</dt>
               <dd className="font-medium text-stone-900">{user.username}</dd>
