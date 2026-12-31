@@ -3,7 +3,8 @@ import { revalidatePath } from "next/cache";
 import { getDocumentProxy } from "unpdf";
 import { db } from "./db";
 import { deleteUpload, saveUpload } from "./storage";
-import type { FormKey } from "./forms";
+import { internLogTarget, logProcess } from "./process-log";
+import { FORM_SHORT, type FormKey } from "./forms";
 
 /** Saves (or replaces) the signed scan of one evaluation form. Callers must check access first. */
 export async function storeSigned(internId: string, form: FormKey, fd: FormData) {
@@ -50,6 +51,18 @@ export async function storeSigned(internId: string, form: FormKey, fd: FormData)
   });
   if (previous) await deleteUpload(previous.storedName);
   await syncPortfolioFromSigned(internId);
+  const intern = await db.intern.findUnique({
+    where: { id: internId },
+    include: { section: true, user: true },
+  });
+  if (intern) {
+    await logProcess({
+      category: "EVALUATION",
+      action: previous ? "SIGNED_REPLACED" : "SIGNED_UPLOADED",
+      ...internLogTarget(intern),
+      detail: `${FORM_SHORT[form]} signed copy`,
+    });
+  }
   revalidatePath("/", "layout");
   return { ok: "Signed copy uploaded." };
 }

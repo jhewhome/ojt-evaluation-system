@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { hashPassword, requireAdmin } from "@/lib/auth";
 import { isValidEmail } from "@/lib/validate";
+import { adviserLogRef, logProcess } from "@/lib/process-log";
 import type { ActionResult } from "@/components/action-form";
 
 const str = (fd: FormData, key: string) => String(fd.get(key) ?? "").trim();
@@ -21,7 +22,7 @@ export async function createAdviser(fd: FormData): Promise<ActionResult> {
   if (await db.user.findUnique({ where: { username: email } })) {
     return { error: "An account with that email already exists." };
   }
-  await db.user.create({
+  const created = await db.user.create({
     data: {
       role: "ADVISER",
       isAdmin,
@@ -33,6 +34,13 @@ export async function createAdviser(fd: FormData): Promise<ActionResult> {
       mustChangePassword: true,
     },
   });
+  await logProcess({
+    category: "ACCOUNT",
+    action: "ADVISER_CREATED",
+    targetLabel: email,
+    adviser: await adviserLogRef(created.id),
+    detail: isAdmin ? "Created with admin access." : "Created without admin access.",
+  });
   revalidatePath("/adviser/admin");
   return { ok: `Adviser account created for ${email}. They will be asked to set their own password on first login.` };
 }
@@ -43,6 +51,13 @@ export async function toggleAdviserAdmin(userId: string): Promise<ActionResult> 
   const target = await db.user.findFirst({ where: { id: userId, role: "ADVISER" } });
   if (!target) return { error: "Adviser not found." };
   await db.user.update({ where: { id: userId }, data: { isAdmin: !target.isAdmin } });
+  await logProcess({
+    category: "ACCOUNT",
+    action: "ADVISER_ADMIN_CHANGED",
+    targetLabel: target.username,
+    adviser: await adviserLogRef(target.id),
+    detail: target.isAdmin ? "Admin access removed." : "Admin access granted.",
+  });
   revalidatePath("/adviser/admin");
   return { ok: target.isAdmin ? "Admin access removed." : "Admin access granted." };
 }
@@ -57,6 +72,12 @@ export async function resetAdviserPassword(userId: string, fd: FormData): Promis
     where: { id: userId },
     data: { passwordHash: await hashPassword(password), mustChangePassword: true },
   });
+  await logProcess({
+    category: "ACCOUNT",
+    action: "ADVISER_PASSWORD_RESET",
+    targetLabel: target.username,
+    adviser: await adviserLogRef(target.id),
+  });
   revalidatePath("/adviser/admin");
   return { ok: `Temporary password set for ${target.username}.` };
 }
@@ -70,6 +91,13 @@ export async function updateAdviserName(userId: string, fd: FormData): Promise<A
   const target = await db.user.findFirst({ where: { id: userId, role: "ADVISER" } });
   if (!target) return { error: "Adviser not found." };
   await db.user.update({ where: { id: userId }, data: { firstName, middleName, lastName } });
+  await logProcess({
+    category: "ACCOUNT",
+    action: "ADVISER_NAME_UPDATED",
+    targetLabel: target.username,
+    adviser: await adviserLogRef(target.id),
+    detail: `Name set to ${[firstName, middleName, lastName].filter(Boolean).join(" ")}.`,
+  });
   revalidatePath("/adviser/admin");
   revalidatePath("/account");
   return { ok: "Adviser name updated." };
@@ -82,6 +110,12 @@ export async function createCollege(fd: FormData): Promise<ActionResult> {
   if (!name || !shortName) return { error: "Enter both the full college name and short name (e.g. ITECH)." };
   if (await db.college.findUnique({ where: { name } })) return { error: "That college already exists." };
   await db.college.create({ data: { name, shortName } });
+  await logProcess({
+    category: "ACCOUNT",
+    action: "COLLEGE_ADDED",
+    targetLabel: name,
+    detail: shortName,
+  });
   revalidatePath("/adviser/admin");
   revalidatePath("/adviser");
   return { ok: `Added ${name}.` };
@@ -90,7 +124,13 @@ export async function createCollege(fd: FormData): Promise<ActionResult> {
 export async function deleteCollege(collegeId: string): Promise<ActionResult> {
   await requireAdmin();
   if ((await db.college.count()) <= 1) return { error: "Keep at least one college in the system." };
+  const college = await db.college.findUnique({ where: { id: collegeId } });
   await db.college.delete({ where: { id: collegeId } });
+  await logProcess({
+    category: "DELETE",
+    action: "COLLEGE_DELETED",
+    targetLabel: college?.name ?? collegeId,
+  });
   revalidatePath("/adviser/admin");
   revalidatePath("/adviser");
   return { ok: "College removed." };
@@ -104,6 +144,12 @@ export async function createProgram(fd: FormData): Promise<ActionResult> {
   if (!name || !collegeId) return { error: "Choose a college and enter the full program name." };
   if (await db.program.findUnique({ where: { name } })) return { error: "That program already exists." };
   await db.program.create({ data: { name, shortName, collegeId } });
+  await logProcess({
+    category: "ACCOUNT",
+    action: "PROGRAM_ADDED",
+    targetLabel: name,
+    detail: shortName,
+  });
   revalidatePath("/adviser/admin");
   revalidatePath("/adviser");
   return { ok: `Added ${name}.` };
@@ -111,7 +157,13 @@ export async function createProgram(fd: FormData): Promise<ActionResult> {
 
 export async function deleteProgram(programId: string): Promise<ActionResult> {
   await requireAdmin();
+  const program = await db.program.findUnique({ where: { id: programId } });
   await db.program.delete({ where: { id: programId } });
+  await logProcess({
+    category: "DELETE",
+    action: "PROGRAM_DELETED",
+    targetLabel: program?.name ?? programId,
+  });
   revalidatePath("/adviser/admin");
   revalidatePath("/adviser");
   return { ok: "Program removed." };

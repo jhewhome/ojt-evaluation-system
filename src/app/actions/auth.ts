@@ -4,6 +4,8 @@ import { db } from "@/lib/db";
 import { createSession, getSessionUser, hashPassword, verifyPassword } from "@/lib/auth";
 import { isValidEmail } from "@/lib/validate";
 import { formatOptionalPersonName, formatPersonName } from "@/lib/person-name";
+import { logProcess } from "@/lib/process-log";
+import { listName } from "@/lib/data";
 import type { ActionResult } from "@/components/action-form";
 
 const str = (fd: FormData, key: string) => String(fd.get(key) ?? "").trim();
@@ -17,9 +19,23 @@ export async function login(fd: FormData): Promise<ActionResult> {
     (await db.user.findUnique({ where: { username: username.toUpperCase() } })) ??
     (await db.user.findUnique({ where: { username: username.toLowerCase() } }));
   if (!user || !(await verifyPassword(password, user.passwordHash))) {
+    await logProcess({
+      category: "LOGIN",
+      action: "LOGIN_FAILED",
+      actor: user
+        ? { id: user.id, name: listName(user), username: user.username, role: user.role }
+        : { name: username, username, role: "ANONYMOUS" },
+      detail: "Incorrect username or password.",
+      success: false,
+    });
     return { error: "Incorrect username or password." };
   }
   await createSession(user.id, user.role as "ADVISER" | "STUDENT");
+  await logProcess({
+    category: "LOGIN",
+    action: "LOGIN_SUCCESS",
+    actor: { id: user.id, name: listName(user), username: user.username, role: user.role },
+  });
   if (user.mustChangePassword) return { redirectTo: "/account" };
   return { redirectTo: user.role === "ADVISER" ? "/adviser" : "/student" };
 }
@@ -46,6 +62,12 @@ export async function setupAdviser(fd: FormData): Promise<ActionResult> {
     data: { role: "ADVISER", isAdmin: true, username: email, email, firstName, lastName, passwordHash: await hashPassword(password) },
   });
   await createSession(user.id, "ADVISER");
+  await logProcess({
+    category: "ACCOUNT",
+    action: "ADVISER_SETUP",
+    actor: { id: user.id, name: listName(user), username: user.username, role: user.role },
+    targetLabel: user.username,
+  });
   return { redirectTo: "/adviser" };
 }
 
@@ -62,6 +84,13 @@ export async function changePassword(fd: FormData): Promise<ActionResult> {
   }
   if (next !== confirm) return { error: "The new passwords do not match." };
   await db.user.update({ where: { id: user.id }, data: { passwordHash: await hashPassword(next), tempPassword: null, mustChangePassword: false } });
+  await logProcess({
+    category: "ACCOUNT",
+    action: user.mustChangePassword ? "PASSWORD_SET" : "PASSWORD_CHANGED",
+    actor: { id: user.id, name: listName(user), username: user.username, role: user.role },
+    studentNumber: user.role === "STUDENT" ? user.username : null,
+    targetLabel: user.role === "STUDENT" ? `${listName(user)} (${user.username})` : user.username,
+  });
   if (user.mustChangePassword) {
     return { redirectTo: user.role === "ADVISER" ? "/adviser" : "/student" };
   }
@@ -84,6 +113,15 @@ export async function updateMyName(fd: FormData): Promise<ActionResult> {
     await db.section.updateMany({
       where: { ownerId: user.id, adviserNames: { in: [oldFull, oldShort] } },
       data: { adviserNames: newFull },
+    });
+  }
+  if (newFull !== oldFull) {
+    await logProcess({
+      category: "ACCOUNT",
+      action: "NAME_UPDATED",
+      actor: { id: user.id, name: newFull, username: user.username, role: user.role },
+      studentNumber: user.role === "STUDENT" ? user.username : null,
+      detail: `Name changed from ${oldFull} to ${newFull}.`,
     });
   }
   return { ok: "Name updated." };

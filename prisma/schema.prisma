@@ -225,3 +225,31 @@ model SignedUpload {
 
   @@unique([internId, form])
 }
+
+// Admin-only process history. Rows keep names and student numbers after a delete.
+model ProcessLog {
+  id              String   @id @default(cuid())
+  createdAt       DateTime @default(now())
+  category        String // LOGIN | ACCOUNT | ENROLLMENT | CERTIFICATE | HTE | EVALUATION | GRADE | DELETE
+  action          String
+  actorUserId     String?
+  actorName       String
+  actorUsername   String
+  actorRole       String // ADVISER | STUDENT | SUPERVISOR | ANONYMOUS
+  adviserUserId   String?
+  adviserName     String?
+  adviserUsername String?
+  targetLabel     String?
+  studentNumber   String?
+  sectionName     String?
+  internId        String?
+  sectionId       String?
+  detail          String?
+  success         Boolean  @default(true)
+
+  @@index([createdAt])
+  @@index([category])
+  @@index([actorUsername])
+  @@index([adviserUsername])
+  @@index([studentNumber])
+}

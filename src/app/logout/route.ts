@@ -1,7 +1,17 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { destroySession } from "@/lib/auth";
+import { destroySession, getSessionUser } from "@/lib/auth";
+import { listName } from "@/lib/data";
+import { logProcess } from "@/lib/process-log";
 
 export async function POST(request: NextRequest) {
+  const user = await getSessionUser();
+  if (user) {
+    await logProcess({
+      category: "LOGIN",
+      action: "LOGOUT",
+      actor: { id: user.id, name: listName(user), username: user.username, role: user.role },
+    });
+  }
   await destroySession();
   return NextResponse.redirect(new URL("/login", request.url), 303);
 }

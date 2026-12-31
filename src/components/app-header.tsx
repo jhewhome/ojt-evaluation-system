@@ -17,7 +17,7 @@ function Badge({ count }: { count: number }) {
 }
 
 function isActive(pathname: string, href: string) {
-  if (href === "/adviser" || href === "/student") return pathname === href;
+  if (href === "/adviser" || href === "/student" || href === "/adviser/admin") return pathname === href;
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 

@@ -10,6 +10,7 @@ import { storeSigned } from "@/lib/signed";
 import { storeStudentMoaPdf } from "@/lib/student-moa";
 import { storeStudentCocPdf } from "@/lib/student-coc";
 import { EVALUATIONS_LOCKED_MESSAGE, internEvaluationsReady, internNeedsCoc, internNeedsHteConfirm } from "@/lib/data";
+import { internLogTarget, logProcess } from "@/lib/process-log";
 import type { FormKey } from "@/lib/forms";
 import type { ActionResult } from "@/components/action-form";
 
@@ -18,7 +19,7 @@ const opt = (fd: FormData, key: string) => str(fd, key) || null;
 
 async function myIntern(internId: string) {
   const user = await requireStudent();
-  const intern = await db.intern.findUnique({ where: { id: internId }, include: { uploads: true, section: true, hte: true } });
+  const intern = await db.intern.findUnique({ where: { id: internId }, include: { uploads: true, section: true, hte: true, user: true } });
   if (!intern || intern.userId !== user.id) throw new Error("Internship not found.");
   return intern;
 }
@@ -36,8 +37,17 @@ function evaluationsLocked(intern: {
 
 export async function uploadMyCoc(internId: string, fd: FormData): Promise<ActionResult> {
   const intern = await myIntern(internId);
-  const stored = await storeStudentCocPdf(intern.id, fd, Boolean(intern.cocStoredName));
+  const replacing = Boolean(intern.cocStoredName);
+  const stored = await storeStudentCocPdf(intern.id, fd, replacing);
   if ("error" in stored) return { error: stored.error };
+  if (fd.get("cocPdf") instanceof File && (fd.get("cocPdf") as File).size > 0) {
+    await logProcess({
+      category: "CERTIFICATE",
+      action: replacing ? "COC_REPLACED" : "COC_UPLOADED",
+      ...internLogTarget(intern),
+      detail: (fd.get("cocPdf") as File).name,
+    });
+  }
   revalidatePath("/student");
   revalidatePath("/student/upload-coc");
   revalidatePath("/student/confirm-hte");
@@ -83,6 +93,12 @@ export async function updateMyInternship(internId: string, fd: FormData): Promis
       ...(intern.status === "NOT_YET_STARTED" ? { status: "ONGOING" } : {}),
     },
   });
+  await logProcess({
+    category: "HTE",
+    action: "HTE_UPDATED",
+    ...internLogTarget(intern),
+    detail: hteName,
+  });
   revalidatePath("/student");
   revalidatePath(`/adviser/interns/${intern.id}`);
   return { ok: "Internship details saved." };
@@ -100,6 +116,11 @@ export async function confirmMyHte(internId: string, fd: FormData): Promise<Acti
         hteMoaConfirmedAt: null,
         ...(intern.status === "COMPLETED" || intern.status === "DROPPED" ? {} : { status: "NOT_YET_STARTED" }),
       },
+    });
+    await logProcess({
+      category: "HTE",
+      action: "HTE_NOT_PLACED",
+      ...internLogTarget(intern),
     });
     revalidatePath("/student");
     return { redirectTo: "/student" };
@@ -121,6 +142,12 @@ export async function confirmMyHte(internId: string, fd: FormData): Promise<Acti
       ...(intern.status === "NOT_YET_STARTED" || intern.status === "ONGOING" ? { status: "ONGOING" } : {}),
     },
   });
+  await logProcess({
+    category: "HTE",
+    action: "HTE_CONFIRMED",
+    ...internLogTarget(intern),
+    detail: placed.hte.name,
+  });
   revalidatePath("/student");
   revalidatePath(`/adviser/interns/${intern.id}`);
   return { redirectTo: "/student?saved=hte-moa" };
@@ -139,6 +166,7 @@ export async function submitStudentInternEvalByStudent(internId: string, fd: For
   const parsed = parseStudentInternEval(fd);
   if ("error" in parsed) return { error: parsed.error };
   const p = parsed.data;
+  const existingEval = await db.studentInternEvaluation.count({ where: { internId } });
   const data = {
     ratings: JSON.stringify(p.ratings),
     technicalSkills: JSON.stringify(p.technicalSkills),
@@ -161,6 +189,12 @@ export async function submitStudentInternEvalByStudent(internId: string, fd: For
       },
     }),
   ]);
+  await logProcess({
+    category: "EVALUATION",
+    action: existingEval ? "EVALUATION_UPDATED" : "EVALUATION_SUBMITTED",
+    ...internLogTarget(intern),
+    detail: "Student-Intern evaluation",
+  });
   revalidatePath("/student");
   return { redirectTo: "/student?saved=student-intern" };
 }
@@ -172,6 +206,7 @@ export async function submitSupervisorEval(internId: string, fd: FormData): Prom
   if (isSigned(intern, "TRAINING_SUPERVISOR")) return { error: "This evaluation already has a signed copy and can no longer be edited." };
   const parsed = parseSupervisorEval(fd);
   if ("error" in parsed) return { error: parsed.error };
+  const existingEval = await db.supervisorEvaluation.count({ where: { internId } });
   const data = {
     ratings: JSON.stringify(parsed.data.ratings),
     remarks: JSON.stringify(parsed.data.remarks),
@@ -179,6 +214,12 @@ export async function submitSupervisorEval(internId: string, fd: FormData): Prom
     evaluationDate: parsed.data.evaluationDate,
   };
   await db.supervisorEvaluation.upsert({ where: { internId }, create: { internId, ...data }, update: data });
+  await logProcess({
+    category: "EVALUATION",
+    action: existingEval ? "EVALUATION_UPDATED" : "EVALUATION_SUBMITTED",
+    ...internLogTarget(intern),
+    detail: "Training Supervisor evaluation",
+  });
   revalidatePath("/student");
   return { redirectTo: "/student?saved=training-supervisor" };
 }
@@ -192,6 +233,7 @@ export async function submitHteEval(internId: string, fd: FormData): Promise<Act
   if (!hteName) return { error: "Enter the name of your Host Training Establishment." };
   const parsed = parseHteEval(fd);
   if ("error" in parsed) return { error: parsed.error };
+  const existingEval = await db.hteEvaluation.count({ where: { internId } });
   const data = {
     ratings: JSON.stringify(parsed.data.ratings),
     remarks: JSON.stringify(parsed.data.remarks),
@@ -220,6 +262,12 @@ export async function submitHteEval(internId: string, fd: FormData): Promise<Act
       await assignHteForInternProgram(hteId, intern.section.program);
     }
   }
+  await logProcess({
+    category: "EVALUATION",
+    action: existingEval ? "EVALUATION_UPDATED" : "EVALUATION_SUBMITTED",
+    ...internLogTarget(intern),
+    detail: "HTE evaluation",
+  });
   revalidatePath("/student");
   return { redirectTo: "/student?saved=hte" };
 }

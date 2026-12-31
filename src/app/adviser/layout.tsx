@@ -13,7 +13,9 @@ export default async function AdviserLayout({ children }: LayoutProps<"/adviser"
   const user = (await db.user.findUnique({ where: { id: sessionUser.id } })) ?? sessionUser;
   const alertsFromAt = await ensureAlertsFromAt(user.id, user.alertsFromAt);
   const alerts = await loadAdviserAlerts(user.id, alertsFromAt);
-  const nav = user.isAdmin ? [...ADVISER_NAV, { href: "/adviser/admin", label: "Admin" }] : ADVISER_NAV;
+  const nav = user.isAdmin
+    ? [...ADVISER_NAV, { href: "/adviser/admin", label: "Admin" }, { href: "/adviser/admin/logs", label: "Process log" }]
+    : ADVISER_NAV;
   return (
     <AppShell
       user={user}

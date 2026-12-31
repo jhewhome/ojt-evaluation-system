@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { db } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth";
 import { getCollegesWithPrograms } from "@/lib/catalog";
@@ -30,7 +31,12 @@ export default async function AdminPage() {
     <>
       <PageHeader
         title="Admin"
-        subtitle="Manage OJT adviser accounts, PUP colleges (printed on PDF letterheads), and academic programs."
+        subtitle="Manage OJT adviser accounts, PUP colleges (printed on PDF letterheads), and academic programs. Use the process log to review login and class actions across every adviser."
+        actions={
+          <Link href="/adviser/admin/logs" className="btn-secondary">
+            Process log
+          </Link>
+        }
       />
 
       <div className="mb-8 grid gap-6 lg:grid-cols-2">
