@@ -36,6 +36,8 @@ export const PROCESS_LOG_ACTION_LABELS: Record<string, string> = {
   NAME_UPDATED: "Updated own name",
   ADVISER_SETUP: "Created first adviser account",
   ADVISER_CREATED: "Created adviser account",
+  COORDINATOR_CREATED: "Created coordinator account",
+  COORDINATOR_CHANGED: "Changed coordinator access",
   ADVISER_ADMIN_CHANGED: "Changed admin access",
   ADVISER_PASSWORD_RESET: "Reset adviser password",
   ADVISER_NAME_UPDATED: "Updated adviser name",
@@ -86,10 +88,16 @@ export function processLogActionLabel(action: string) {
 }
 
 export function processLogRoleLabel(role: string) {
+  if (role === "COORDINATOR") return "Coordinator";
   if (role === "ADVISER") return "Adviser";
   if (role === "STUDENT") return "Student";
   if (role === "SUPERVISOR") return "Supervisor";
   return "Unknown";
+}
+
+export function processActorRole(user: { role: string; isCoordinator?: boolean | null }) {
+  if (user.role === "ADVISER" && user.isCoordinator) return "COORDINATOR";
+  return user.role;
 }
 
 type Actor = {
@@ -183,12 +191,13 @@ function actorFromUser(user: {
   middleName?: string | null;
   lastName: string;
   role: string;
+  isCoordinator?: boolean | null;
 }): Actor {
   return {
     id: user.id,
     name: listName(user),
     username: user.username,
-    role: user.role,
+    role: processActorRole(user),
   };
 }
 

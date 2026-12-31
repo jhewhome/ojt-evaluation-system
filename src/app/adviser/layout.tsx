@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { requireAdviser } from "@/lib/auth";
+import { hasAdminAccess, requireAdviser } from "@/lib/auth";
 import { ensureDefaultCatalog } from "@/lib/catalog";
 import { db } from "@/lib/db";
 import { ensureAlertsFromAt, loadAdviserAlerts } from "@/lib/activity";
@@ -13,8 +13,13 @@ export default async function AdviserLayout({ children }: LayoutProps<"/adviser"
   const user = (await db.user.findUnique({ where: { id: sessionUser.id } })) ?? sessionUser;
   const alertsFromAt = await ensureAlertsFromAt(user.id, user.alertsFromAt);
   const alerts = await loadAdviserAlerts(user.id, alertsFromAt);
-  const nav = user.isAdmin
-    ? [...ADVISER_NAV, { href: "/adviser/admin", label: "Admin" }, { href: "/adviser/admin/logs", label: "Process log" }]
+  const nav = hasAdminAccess(user)
+    ? [
+        ...ADVISER_NAV,
+        { href: "/adviser/admin", label: "Admin" },
+        { href: "/adviser/admin/oversight", label: "Oversight" },
+        { href: "/adviser/admin/logs", label: "Process log" },
+      ]
     : ADVISER_NAV;
   return (
     <AppShell

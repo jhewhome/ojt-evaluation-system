@@ -32,7 +32,7 @@ export function AppHeader({
   alertItems = [],
   alertsHref,
 }: {
-  user: { firstName: string; lastName: string; role: string };
+  user: { firstName: string; lastName: string; role: string; isAdmin?: boolean | null; isCoordinator?: boolean | null };
   nav: NavItem[];
   unreadMessages?: number;
   messagesHref?: string;
@@ -45,7 +45,8 @@ export function AppHeader({
   const pathname = usePathname();
   const menuId = useId();
   const [open, setOpen] = useState(false);
-  const roleLabel = user.role === "ADVISER" ? "Adviser" : "Student";
+  const roleLabel =
+    user.role === "STUDENT" ? "Student" : user.isCoordinator ? "Coordinator" : user.isAdmin ? "Admin" : "Adviser";
 
   useEffect(() => {
     if (!open) return;

@@ -4,12 +4,14 @@ import { requireAdmin } from "@/lib/auth";
 import { getCollegesWithPrograms } from "@/lib/catalog";
 import {
   createAdviser,
+  createCoordinator,
   createCollege,
   createProgram,
   deleteCollege,
   deleteProgram,
   resetAdviserPassword,
   toggleAdviserAdmin,
+  toggleCoordinator,
   updateAdviserName,
 } from "@/app/actions/admin";
 import { ActionForm } from "@/components/action-form";
@@ -21,7 +23,7 @@ export default async function AdminPage() {
   const [advisers, colleges] = await Promise.all([
     db.user.findMany({
       where: { role: "ADVISER" },
-      orderBy: [{ isAdmin: "desc" }, { lastName: "asc" }],
+      orderBy: [{ isCoordinator: "desc" }, { isAdmin: "desc" }, { lastName: "asc" }],
       include: { _count: { select: { sections: true } } },
     }),
     getCollegesWithPrograms(),
@@ -31,15 +33,52 @@ export default async function AdminPage() {
     <>
       <PageHeader
         title="Admin"
-        subtitle="Manage OJT adviser accounts, PUP colleges (printed on PDF letterheads), and academic programs. Use the process log to review login and class actions across every adviser."
+        subtitle="Create OJT coordinator and adviser accounts, manage PUP colleges (printed on PDF letterheads), and academic programs. Use Oversight to review every staff account, the sections they handle, and class backlogs."
         actions={
-          <Link href="/adviser/admin/logs" className="btn-secondary">
-            Process log
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <Link href="/adviser/admin/oversight" className="btn-secondary">
+              Oversight
+            </Link>
+            <Link href="/adviser/admin/logs" className="btn-secondary">
+              Process log
+            </Link>
+          </div>
         }
       />
 
       <div className="mb-8 grid gap-6 lg:grid-cols-2">
+        <div className="card space-y-4">
+          <div>
+            <h2 className="font-semibold">Create an OJT coordinator account</h2>
+            <p className="text-sm text-stone-600">
+              The coordinator has higher access than an adviser. They can invite advisers, manage colleges and programs, review Oversight for every staff account and section, and open the process log. They will be asked to set their own password on first login.
+            </p>
+          </div>
+          <ActionForm action={createCoordinator} className="space-y-4" resetOnSuccess>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="label">First name</label>
+                <input name="firstName" className="input" required />
+              </div>
+              <div>
+                <label className="label">Last name</label>
+                <input name="lastName" className="input" required />
+              </div>
+            </div>
+            <div>
+              <label className="label">Email (username)</label>
+              <input name="email" type="email" className="input" placeholder="coordinator@pup.edu.ph" required />
+            </div>
+            <div>
+              <label className="label">Temporary password</label>
+              <input name="password" type="password" minLength={8} className="input" placeholder="At least 8 characters" required />
+            </div>
+            <div className="pt-2">
+              <button className="btn-primary">Create coordinator account</button>
+            </div>
+          </ActionForm>
+        </div>
+
         <div className="card space-y-4">
           <div>
             <h2 className="font-semibold">Invite an OJT adviser</h2>
@@ -76,10 +115,12 @@ export default async function AdminPage() {
           </ActionForm>
         </div>
 
-        <div className="card space-y-4">
+        <div className="card space-y-4 lg:col-span-2">
           <div>
-            <h2 className="font-semibold">Adviser accounts ({advisers.length})</h2>
-            <p className="text-sm text-stone-600">Each adviser only sees their own sections and students.</p>
+            <h2 className="font-semibold">Staff accounts ({advisers.length})</h2>
+            <p className="text-sm text-stone-600">
+              Coordinators have admin access and can oversee every staff account and section. Each adviser still manages only their own sections and students.
+            </p>
           </div>
           <div className="divide-y divide-stone-100">
             {advisers.map((a) => (
@@ -88,6 +129,7 @@ export default async function AdminPage() {
                   <div>
                     <div className="font-medium">
                       {a.firstName} {a.middleName ? `${a.middleName} ` : ""}{a.lastName}{" "}
+                      {a.isCoordinator && <Pill tone="amber">Coordinator</Pill>}
                       {a.isAdmin && <Pill tone="emerald">Admin</Pill>}
                       {a.id === me.id && <span className="ml-1 text-xs text-stone-500">(you)</span>}
                     </div>
@@ -96,9 +138,16 @@ export default async function AdminPage() {
                     </div>
                   </div>
                   {a.id !== me.id && (
-                    <ActionButton action={toggleAdviserAdmin.bind(null, a.id)} className="btn-secondary btn-sm">
-                      {a.isAdmin ? "Remove admin" : "Make admin"}
-                    </ActionButton>
+                    <div className="flex flex-wrap gap-2">
+                      <ActionButton action={toggleCoordinator.bind(null, a.id)} className="btn-secondary btn-sm">
+                        {a.isCoordinator ? "Remove coordinator" : "Make coordinator"}
+                      </ActionButton>
+                      {!a.isCoordinator && (
+                        <ActionButton action={toggleAdviserAdmin.bind(null, a.id)} className="btn-secondary btn-sm">
+                          {a.isAdmin ? "Remove admin" : "Make admin"}
+                        </ActionButton>
+                      )}
+                    </div>
                   )}
                 </div>
                 <details className="mt-2">

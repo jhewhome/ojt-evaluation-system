@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { createSession, getSessionUser, hashPassword, verifyPassword } from "@/lib/auth";
 import { isValidEmail } from "@/lib/validate";
 import { formatOptionalPersonName, formatPersonName } from "@/lib/person-name";
-import { logProcess } from "@/lib/process-log";
+import { logProcess, processActorRole } from "@/lib/process-log";
 import { listName } from "@/lib/data";
 import type { ActionResult } from "@/components/action-form";
 
@@ -23,7 +23,7 @@ export async function login(fd: FormData): Promise<ActionResult> {
       category: "LOGIN",
       action: "LOGIN_FAILED",
       actor: user
-        ? { id: user.id, name: listName(user), username: user.username, role: user.role }
+        ? { id: user.id, name: listName(user), username: user.username, role: processActorRole(user) }
         : { name: username, username, role: "ANONYMOUS" },
       detail: "Incorrect username or password.",
       success: false,
@@ -34,7 +34,7 @@ export async function login(fd: FormData): Promise<ActionResult> {
   await logProcess({
     category: "LOGIN",
     action: "LOGIN_SUCCESS",
-    actor: { id: user.id, name: listName(user), username: user.username, role: user.role },
+    actor: { id: user.id, name: listName(user), username: user.username, role: processActorRole(user) },
   });
   if (user.mustChangePassword) return { redirectTo: "/account" };
   return { redirectTo: user.role === "ADVISER" ? "/adviser" : "/student" };
@@ -65,7 +65,7 @@ export async function setupAdviser(fd: FormData): Promise<ActionResult> {
   await logProcess({
     category: "ACCOUNT",
     action: "ADVISER_SETUP",
-    actor: { id: user.id, name: listName(user), username: user.username, role: user.role },
+    actor: { id: user.id, name: listName(user), username: user.username, role: processActorRole(user) },
     targetLabel: user.username,
   });
   return { redirectTo: "/adviser" };
@@ -87,7 +87,7 @@ export async function changePassword(fd: FormData): Promise<ActionResult> {
   await logProcess({
     category: "ACCOUNT",
     action: user.mustChangePassword ? "PASSWORD_SET" : "PASSWORD_CHANGED",
-    actor: { id: user.id, name: listName(user), username: user.username, role: user.role },
+    actor: { id: user.id, name: listName(user), username: user.username, role: processActorRole(user) },
     studentNumber: user.role === "STUDENT" ? user.username : null,
     targetLabel: user.role === "STUDENT" ? `${listName(user)} (${user.username})` : user.username,
   });
@@ -119,7 +119,7 @@ export async function updateMyName(fd: FormData): Promise<ActionResult> {
     await logProcess({
       category: "ACCOUNT",
       action: "NAME_UPDATED",
-      actor: { id: user.id, name: newFull, username: user.username, role: user.role },
+      actor: { id: user.id, name: newFull, username: user.username, role: processActorRole(user) },
       studentNumber: user.role === "STUDENT" ? user.username : null,
       detail: `Name changed from ${oldFull} to ${newFull}.`,
     });

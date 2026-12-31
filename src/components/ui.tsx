@@ -83,7 +83,7 @@ export function AppShell({
   alertsHref,
   children,
 }: {
-  user: { firstName: string; lastName: string; role: string };
+  user: { firstName: string; lastName: string; role: string; isAdmin?: boolean | null; isCoordinator?: boolean | null };
   nav: { href: string; label: string }[];
   unreadMessages?: number;
   messagesHref?: string;

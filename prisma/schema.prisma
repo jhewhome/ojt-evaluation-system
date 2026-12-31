@@ -11,6 +11,7 @@ model User {
   id                 String    @id @default(cuid())
   role               String // ADVISER | STUDENT
   isAdmin            Boolean   @default(false)
+  isCoordinator      Boolean   @default(false) // OJT coordinator; always has admin access
   username           String    @unique // adviser: email, student: student number
   email              String?
   firstName          String
@@ -235,7 +236,7 @@ model ProcessLog {
   actorUserId     String?
   actorName       String
   actorUsername   String
-  actorRole       String // ADVISER | STUDENT | SUPERVISOR | ANONYMOUS
+  actorRole       String // COORDINATOR | ADVISER | STUDENT | SUPERVISOR | ANONYMOUS
   adviserUserId   String?
   adviserName     String?
   adviserUsername String?

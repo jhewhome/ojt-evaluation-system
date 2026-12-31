@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { destroySession, getSessionUser } from "@/lib/auth";
 import { listName } from "@/lib/data";
-import { logProcess } from "@/lib/process-log";
+import { logProcess, processActorRole } from "@/lib/process-log";
 
 export async function POST(request: NextRequest) {
   const user = await getSessionUser();
@@ -9,7 +9,7 @@ export async function POST(request: NextRequest) {
     await logProcess({
       category: "LOGIN",
       action: "LOGOUT",
-      actor: { id: user.id, name: listName(user), username: user.username, role: user.role },
+      actor: { id: user.id, name: listName(user), username: user.username, role: processActorRole(user) },
     });
   }
   await destroySession();

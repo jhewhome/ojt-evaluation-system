@@ -67,10 +67,19 @@ export async function requireAdviser() {
   return user;
 }
 
+export function hasAdminAccess(user: { isAdmin?: boolean | null; isCoordinator?: boolean | null }) {
+  return Boolean(user.isAdmin || user.isCoordinator);
+}
+
 export async function requireAdmin() {
   const user = await requireAdviser();
-  if (!user.isAdmin) redirect("/adviser");
+  if (!hasAdminAccess(user)) redirect("/adviser");
   return user;
+}
+
+/** Coordinators and admins can review every adviser's sections. Advisers only see their own classes. */
+export async function requireOversight() {
+  return requireAdmin();
 }
 
 export async function requireStudent() {

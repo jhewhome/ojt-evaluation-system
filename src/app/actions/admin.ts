@@ -45,11 +45,71 @@ export async function createAdviser(fd: FormData): Promise<ActionResult> {
   return { ok: `Adviser account created for ${email}. They will be asked to set their own password on first login.` };
 }
 
+export async function createCoordinator(fd: FormData): Promise<ActionResult> {
+  await requireAdmin();
+  const email = str(fd, "email").toLowerCase();
+  const firstName = str(fd, "firstName");
+  const lastName = str(fd, "lastName");
+  const password = String(fd.get("password") ?? "");
+  if (!email || !firstName || !lastName) return { error: "Fill in email, first name, and last name." };
+  if (!isValidEmail(email)) return { error: "Enter a valid email address." };
+  if (password.length < 8) return { error: "Temporary password must be at least 8 characters." };
+  if (await db.user.findUnique({ where: { username: email } })) {
+    return { error: "An account with that email already exists." };
+  }
+  const created = await db.user.create({
+    data: {
+      role: "ADVISER",
+      isAdmin: true,
+      isCoordinator: true,
+      username: email,
+      email,
+      firstName,
+      lastName,
+      passwordHash: await hashPassword(password),
+      mustChangePassword: true,
+    },
+  });
+  await logProcess({
+    category: "ACCOUNT",
+    action: "COORDINATOR_CREATED",
+    targetLabel: email,
+    adviser: await adviserLogRef(created.id),
+    detail: "Created with coordinator and admin access.",
+  });
+  revalidatePath("/adviser/admin");
+  return { ok: `Coordinator account created for ${email}. They will be asked to set their own password on first login.` };
+}
+
+export async function toggleCoordinator(userId: string): Promise<ActionResult> {
+  const me = await requireAdmin();
+  if (me.id === userId) return { error: "You cannot change your own coordinator access." };
+  const target = await db.user.findFirst({ where: { id: userId, role: "ADVISER" } });
+  if (!target) return { error: "Account not found." };
+  const next = !target.isCoordinator;
+  await db.user.update({
+    where: { id: userId },
+    data: { isCoordinator: next, ...(next ? { isAdmin: true } : {}) },
+  });
+  await logProcess({
+    category: "ACCOUNT",
+    action: "COORDINATOR_CHANGED",
+    targetLabel: target.username,
+    adviser: await adviserLogRef(target.id),
+    detail: next ? "Coordinator access granted." : "Coordinator access removed.",
+  });
+  revalidatePath("/adviser/admin");
+  return { ok: next ? "Coordinator access granted." : "Coordinator access removed." };
+}
+
 export async function toggleAdviserAdmin(userId: string): Promise<ActionResult> {
   const me = await requireAdmin();
   if (me.id === userId) return { error: "You cannot remove your own admin access." };
   const target = await db.user.findFirst({ where: { id: userId, role: "ADVISER" } });
   if (!target) return { error: "Adviser not found." };
+  if (target.isCoordinator && target.isAdmin) {
+    return { error: "A coordinator account keeps admin access. Remove coordinator access first." };
+  }
   await db.user.update({ where: { id: userId }, data: { isAdmin: !target.isAdmin } });
   await logProcess({
     category: "ACCOUNT",

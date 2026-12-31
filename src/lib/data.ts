@@ -33,7 +33,15 @@ export type FullIntern = NonNullable<Awaited<ReturnType<typeof getIntern>>>;
 
 export type FormStatus = "NOT_STARTED" | "SUBMITTED" | "SIGNED";
 
-export function formStatus(intern: FullIntern, form: FormKey): FormStatus {
+export function formStatus(
+  intern: {
+    uploads: { form: string }[];
+    studentInternEval: unknown;
+    supervisorEval: unknown;
+    hteEval: unknown;
+  },
+  form: FormKey,
+): FormStatus {
   if (intern.uploads.some((u) => u.form === form)) return "SIGNED";
   const submitted =
     form === "STUDENT_INTERN"
@@ -51,7 +59,7 @@ export function hasAllSignedCopies(intern: { uploads: { form: string }[] }) {
   return SIGNED_FORMS.every((form) => intern.uploads.some((u) => u.form === form));
 }
 
-export function isCleared(intern: FullIntern) {
+export function isCleared(intern: { uploads: { form: string }[] }) {
   return hasAllSignedCopies(intern);
 }
 
