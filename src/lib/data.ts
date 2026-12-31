@@ -55,26 +55,62 @@ export function isCleared(intern: FullIntern) {
   return hasAllSignedCopies(intern);
 }
 
-/** On-going students must confirm an active HTE and upload the MOA PDF after first login. */
+export const INTERN_OJT_STATUSES = ["NOT_YET_STARTED", "ONGOING", "COMPLETED", "DROPPED"] as const;
+export type InternOjtStatus = (typeof INTERN_OJT_STATUSES)[number];
+
+export function isInternOjtStatus(value: string): value is InternOjtStatus {
+  return (INTERN_OJT_STATUSES as readonly string[]).includes(value);
+}
+
+export function internOjtStatusLabel(status: string) {
+  if (status === "NOT_YET_STARTED") return "Not yet started";
+  if (status === "COMPLETED") return "Completed";
+  if (status === "DROPPED") return "Dropped";
+  return "On-going OJT";
+}
+
+export function internOjtStatusTone(status: string): "stone" | "amber" | "emerald" | "red" {
+  if (status === "DROPPED") return "red";
+  if (status === "NOT_YET_STARTED") return "stone";
+  if (status === "COMPLETED") return "emerald";
+  return "amber";
+}
+
+/** Students still in the subject must upload a Certificate of Enrollment PDF after first login. */
+export function internNeedsCoc(intern: { status: string; cocStoredName: string | null }) {
+  if (intern.status === "COMPLETED" || intern.status === "DROPPED") return false;
+  return !intern.cocStoredName;
+}
+
+/** Students still in the subject must confirm an active HTE and upload the MOA PDF after first login. */
 export function internNeedsHteConfirm(intern: {
   status: string;
   hteId: string | null;
   studentMoaStoredName: string | null;
   hteMoaConfirmedAt: Date | null;
   hteNotPlacedYet: boolean;
+  cocStoredName: string | null;
 }) {
-  if (intern.status !== "ONGOING") return false;
+  if (intern.status === "COMPLETED" || intern.status === "DROPPED") return false;
+  if (!intern.cocStoredName) return false;
   if (intern.hteNotPlacedYet) return false;
   return !intern.hteId || !intern.studentMoaStoredName || !intern.hteMoaConfirmedAt;
 }
 
-/** Evaluations and the supervisor link stay closed until the student has an HTE. */
-export function internEvaluationsReady(intern: { hteId: string | null; hteNotPlacedYet: boolean }) {
+/** Evaluations and the supervisor link stay closed until OJT is on-going and the student has an HTE. */
+export function internEvaluationsReady(intern: {
+  status: string;
+  hteId: string | null;
+  hteNotPlacedYet: boolean;
+  cocStoredName: string | null;
+}) {
+  if (intern.status === "NOT_YET_STARTED") return false;
+  if (intern.status !== "COMPLETED" && intern.status !== "DROPPED" && !intern.cocStoredName) return false;
   return Boolean(intern.hteId) && !intern.hteNotPlacedYet;
 }
 
 export const EVALUATIONS_LOCKED_MESSAGE =
-  "Evaluations become available after your HTE is selected and the MOA PDF is uploaded.";
+  "Evaluations become available after your Certificate of Enrollment is uploaded, OJT has started, your HTE is selected, and the MOA PDF is uploaded.";
 
 export function appUrl() {
   return (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");

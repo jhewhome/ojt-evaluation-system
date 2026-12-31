@@ -2,11 +2,11 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireStudent } from "@/lib/auth";
-import { EVALUATIONS_LOCKED_MESSAGE, formStatus, hasAllSignedCopies, internEvaluationsReady, internInclude, internNeedsHteConfirm, supervisorLink } from "@/lib/data";
+import { EVALUATIONS_LOCKED_MESSAGE, formStatus, hasAllSignedCopies, internEvaluationsReady, internInclude, internNeedsCoc, internNeedsHteConfirm, internOjtStatusLabel, internOjtStatusTone, supervisorLink } from "@/lib/data";
 import { formatMoaDate, hteInactiveReason, hteIsActive } from "@/lib/hte-moa";
 import { listVisibleHteNames } from "@/lib/hte-list";
 import { FORM_LABELS, SLUG_OF, type FormKey } from "@/lib/forms";
-import { sendMessageToAdviser, studentUploadSigned, updateMyInternship } from "@/app/actions/student";
+import { sendMessageToAdviser, studentUploadSigned, updateMyInternship, uploadMyCoc } from "@/app/actions/student";
 import { ActionForm } from "@/components/action-form";
 import { InternshipFields } from "@/components/internship-fields";
 import { MessageThread } from "@/components/message-thread";
@@ -30,6 +30,7 @@ export default async function StudentHome({ searchParams }: PageProps<"/student"
     include: { ...internInclude, messages: { orderBy: { createdAt: "asc" } } },
     orderBy: { createdAt: "desc" },
   });
+  if (interns.some(internNeedsCoc)) redirect("/student/upload-coc");
   if (interns.some(internNeedsHteConfirm)) redirect("/student/confirm-hte");
   const unreadInternIds = interns
     .filter((i) => i.messages.some((m) => m.fromRole === "ADVISER" && !m.readAt))
@@ -79,7 +80,9 @@ export default async function StudentHome({ searchParams }: PageProps<"/student"
         <div className="mb-6 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
           {saved === "hte-moa"
             ? "HTE and MOA saved. Your adviser can now compare the uploaded PDF with the directory."
-            : "Evaluation saved. You can now download the PDF and print it."}
+            : saved === "coc"
+              ? "Certificate of Enrollment saved. Your adviser can now check the uploaded PDF."
+              : "Evaluation saved. You can now download the PDF and print it."}
         </div>
       )}
       {unreadInternIds.length > 0 && (
@@ -102,15 +105,22 @@ export default async function StudentHome({ searchParams }: PageProps<"/student"
         const evalsOpen = internEvaluationsReady(intern);
         return (
           <section key={intern.id} className="mb-10">
-            <h2 className="mb-3 text-lg font-semibold">
-              {intern.section.name} · {intern.section.schoolTerm}, AY {intern.section.academicYear}
-            </h2>
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <h2 className="text-lg font-semibold">
+                {intern.section.name} · {intern.section.schoolTerm}, AY {intern.section.academicYear}
+              </h2>
+              {intern.status !== "COMPLETED" && (
+                <Pill tone={internOjtStatusTone(intern.status)}>{internOjtStatusLabel(intern.status)}</Pill>
+              )}
+            </div>
 
             <div className="grid gap-6 lg:grid-cols-5">
               <div className="space-y-4 lg:col-span-3">
                 {!evalsOpen && (
                   <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                    {EVALUATIONS_LOCKED_MESSAGE} Choose your HTE in Internship details first. The supervisor link cannot be copied until then.
+                    {intern.status === "NOT_YET_STARTED"
+                      ? "Your OJT is not yet started. Evaluations and the supervisor link stay closed until your Certificate of Enrollment is uploaded, you choose your HTE, and you upload the MOA PDF."
+                      : `${EVALUATIONS_LOCKED_MESSAGE} Choose your HTE in Internship details first. The supervisor link cannot be copied until then.`}
                   </div>
                 )}
                 {FORMS.map((form) => {
@@ -149,7 +159,13 @@ export default async function StudentHome({ searchParams }: PageProps<"/student"
                           </>
                         )}
                         {!evalsOpen && status === "NOT_STARTED" && (
-                          <span className="text-sm text-stone-500">Waiting for your HTE to be selected.</span>
+                          <span className="text-sm text-stone-500">
+                            {!intern.cocStoredName
+                              ? "Waiting for your Certificate of Enrollment."
+                              : intern.status === "NOT_YET_STARTED"
+                                ? "Waiting for OJT to start and your HTE to be selected."
+                                : "Waiting for your HTE to be selected."}
+                          </span>
                         )}
                         {evalsOpen && form === "STUDENT_INTERN" && !intern.section.allowStudentSelfEncode && status === "NOT_STARTED" && (
                           <span className="text-sm text-stone-500">Waiting for your training supervisor to submit.</span>
@@ -210,8 +226,16 @@ export default async function StudentHome({ searchParams }: PageProps<"/student"
                   </p>
                   {intern.hteNotPlacedYet && (
                     <p className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-                      You marked that you are not yet placed. Choose your HTE and upload the MOA PDF when you start.
+                      You marked that you are not yet placed. Your OJT status is Not yet started. Choose your HTE and upload the MOA PDF when you start.
                     </p>
+                  )}
+                  {intern.cocFileName && (
+                    <div className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
+                      Certificate of Enrollment:{" "}
+                      <a href={`/api/interns/${intern.id}/coc`} target="_blank" className="link">
+                        {intern.cocFileName}
+                      </a>
+                    </div>
                   )}
                   {intern.hte && (
                     <div className={`mb-3 rounded-lg border px-3 py-2 text-sm ${hteIsActive(intern.hte) ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-200 bg-amber-50 text-amber-900"}`}>
@@ -229,6 +253,24 @@ export default async function StudentHome({ searchParams }: PageProps<"/student"
                       )}
                     </div>
                   )}
+                  <ActionForm action={uploadMyCoc.bind(null, intern.id)} className="mb-4 space-y-3">
+                    <div>
+                      <label className="label">Certificate of Enrollment PDF</label>
+                      <input
+                        name="cocPdf"
+                        type="file"
+                        accept=".pdf,application/pdf"
+                        required={!intern.cocFileName}
+                        className="w-full text-sm file:mr-3 file:rounded-md file:border-0 file:bg-stone-100 file:px-3 file:py-1.5 file:text-sm"
+                      />
+                      <p className="hint">
+                        {intern.cocFileName
+                          ? `Current file: ${intern.cocFileName}. Upload a new PDF if you need to replace it.`
+                          : "Upload a PDF copy of your Certificate of Enrollment."}
+                      </p>
+                    </div>
+                    <button className="btn-secondary">Save certificate</button>
+                  </ActionForm>
                   <ActionForm action={updateMyInternship.bind(null, intern.id)} className="space-y-3">
                     <InternshipFields
                       hteNames={hteNamesByIntern[intern.id] ?? []}

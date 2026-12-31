@@ -22,7 +22,7 @@ Login page: ${opts.appUrl}/login
 Username (student number): ${opts.studentNumber}
 Temporary password: ${opts.tempPassword}
 
-You will be asked to change this temporary password the first time you log in. Please keep it private.
+You will be asked to change this temporary password the first time you log in. After that, upload a PDF copy of your Certificate of Enrollment, then confirm your HTE and MOA or mark that you are not yet placed. Please keep the password private.
 
 ${EMAIL_SIGNATURE}`;
   return { subject, body };

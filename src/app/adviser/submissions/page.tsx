@@ -7,7 +7,7 @@ const FILTERS: { id: "all" | SubmissionGroup; label: string }[] = [
   { id: "all", label: "All submissions" },
   { id: "eval", label: "Evaluations" },
   { id: "signed", label: "Signed copies" },
-  { id: "hte", label: "HTE / MOA" },
+  { id: "hte", label: "HTE / documents" },
 ];
 
 function when(d: Date) {
@@ -28,7 +28,7 @@ export default async function SubmissionsPage({ searchParams }: PageProps<"/advi
       <PageHeader
         back={{ href: "/adviser", label: "Sections" }}
         title="Student Submissions"
-        subtitle="Each item names the exact evaluation, signed copy, or HTE update. New items stay marked until you open the student’s page."
+        subtitle="Each item names the exact evaluation, signed copy, Certificate of Enrollment, or HTE update. New items stay marked until you open the student’s page."
       />
 
       <div className="mb-4 flex flex-wrap gap-2">

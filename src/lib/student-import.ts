@@ -141,7 +141,7 @@ function parseTableRows(rows: string[][]): ImportedStudent[] {
       const email = emailCell.match(EMAIL_RE)?.[0] ?? null;
       out.push({ studentNumber, lastName, firstName, middleName, email });
     }
-    return dedupe(out);
+    return out;
   }
 
   // 2. Fallback: find rows containing a PUP student number and read the adjacent cells.
@@ -165,7 +165,7 @@ function parseTableRows(rows: string[][]): ImportedStudent[] {
       });
     }
   }
-  return dedupe(out);
+  return out;
 }
 
 async function parseExcel(buffer: Buffer): Promise<ImportedStudent[]> {
@@ -213,16 +213,7 @@ async function parsePdf(buffer: Buffer): Promise<ImportedStudent[]> {
     const parts = splitFullName(namePart);
     if (parts) out.push({ studentNumber, ...parts, email });
   }
-  return dedupe(out);
-}
-
-function dedupe(list: ImportedStudent[]): ImportedStudent[] {
-  const seen = new Set<string>();
-  return list.filter((s) => {
-    if (seen.has(s.studentNumber)) return false;
-    seen.add(s.studentNumber);
-    return true;
-  });
+  return out;
 }
 
 export async function parseStudentFile(file: File): Promise<ImportedStudent[]> {

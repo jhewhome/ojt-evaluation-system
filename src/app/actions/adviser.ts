@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { hashPassword, newToken, requireAdviser } from "@/lib/auth";
-import { EVALUATIONS_LOCKED_MESSAGE, internEvaluationsReady, publicAppUrl, supervisorLink } from "@/lib/data";
+import { EVALUATIONS_LOCKED_MESSAGE, internEvaluationsReady, isInternOjtStatus, publicAppUrl, supervisorLink } from "@/lib/data";
 import { findHteByName, findOrCreateHte, parseHteEval, parseStudentInternEval, parseSupervisorEval, resolveHteForPlacement } from "@/lib/evaluations";
 import { ensureDefaultCatalog } from "@/lib/catalog";
 import {
@@ -119,6 +119,13 @@ function generateTempPassword(length = 8) {
 
 type NewStudent = { studentNumber: string; lastName: string; firstName: string; middleName: string | null; email: string | null };
 
+function studentImportSummary(verb: "Added" | "Imported", added: number, skippedNumbers: string[]) {
+  const uniqueSkipped = [...new Set(skippedNumbers)];
+  const addedText = `${verb} ${added} student${added === 1 ? "" : "s"}`;
+  if (!uniqueSkipped.length) return `${addedText}.`;
+  return `${addedText}. Skipped duplicate student number${uniqueSkipped.length === 1 ? "" : "s"}: ${uniqueSkipped.join(", ")}.`;
+}
+
 async function enrollStudent(sectionId: string, s: NewStudent) {
   const emailCheck = parseOptionalEmail(s.email, "student email");
   if ("error" in emailCheck) throw new Error(emailCheck.error);
@@ -188,8 +195,8 @@ export async function addStudent(sectionId: string, fd: FormData): Promise<Actio
     if (!r.enrolled) return { error: "That student is already in this section." };
     return {
       ok: r.created
-        ? "Student added. Use Email login details on their page to send the temporary password."
-        : "Existing student account added to this section.",
+        ? "Student added. Send login details from their page. After login they still upload a Certificate of Enrollment, then confirm their HTE and MOA."
+        : "Existing student account added to this section. They still upload a Certificate of Enrollment for this section, then confirm their HTE and MOA.",
     };
   } catch (e) {
     return { error: (e as Error).message };
@@ -208,7 +215,7 @@ export async function bulkAddStudents(sectionId: string, fd: FormData): Promise<
     .filter(Boolean);
   if (!lines.length) return { error: "Paste at least one row." };
   let added = 0;
-  let skipped = 0;
+  const skippedNumbers: string[] = [];
   const problems: string[] = [];
   for (const [i, line] of lines.entries()) {
     const cols = (line.includes("\t") ? line.split("\t") : line.split(",")).map((c) => c.trim());
@@ -225,13 +232,13 @@ export async function bulkAddStudents(sectionId: string, fd: FormData): Promise<
     try {
       const r = await enrollStudent(sectionId, { studentNumber, lastName, firstName, middleName: middleName || null, email: emailCheck.email });
       if (r.enrolled) added++;
-      else skipped++;
+      else skippedNumbers.push(studentNumber.toUpperCase());
     } catch (e) {
       problems.push(`Row ${i + 1}: ${(e as Error).message}`);
     }
   }
   revalidatePath(`/adviser/sections/${sectionId}`);
-  const summary = `Added ${added} student${added === 1 ? "" : "s"}${skipped ? `, ${skipped} already enrolled` : ""}.`;
+  const summary = studentImportSummary("Added", added, skippedNumbers);
   return problems.length ? { error: `${summary} ${problems.join(" ")}` } : { ok: summary };
 }
 
@@ -247,19 +254,19 @@ export async function importStudentsFile(sectionId: string, fd: FormData): Promi
       return { error: "No students were found in that file. Check that it contains PUP student numbers and names." };
     }
     let added = 0;
-    let skipped = 0;
+    const skippedNumbers: string[] = [];
     const problems: string[] = [];
     for (const s of students) {
       try {
         const r = await enrollStudent(sectionId, s);
         if (r.enrolled) added++;
-        else skipped++;
+        else skippedNumbers.push(s.studentNumber.toUpperCase());
       } catch (e) {
         problems.push(`${s.studentNumber}: ${(e as Error).message}`);
       }
     }
     revalidatePath(`/adviser/sections/${sectionId}`);
-    const summary = `Imported ${added} student${added === 1 ? "" : "s"}${skipped ? `, ${skipped} already enrolled` : ""}.`;
+    const summary = studentImportSummary("Imported", added, skippedNumbers);
     return problems.length ? { error: `${summary} ${problems.join(" ")}` } : { ok: summary };
   } catch (e) {
     return { error: (e as Error).message };
@@ -310,7 +317,11 @@ export async function updateIntern(internId: string, fd: FormData): Promise<Acti
         supervisorName: opt(fd, "supervisorName"),
         supervisorPosition: opt(fd, "supervisorPosition"),
         supervisorEmail: supervisorEmail.email,
-        status: ["ONGOING", "COMPLETED", "DROPPED"].includes(str(fd, "status")) ? str(fd, "status") : intern.status,
+        status: (() => {
+          const next = isInternOjtStatus(str(fd, "status")) ? str(fd, "status") : intern.status;
+          if (hteId && next === "NOT_YET_STARTED") return "ONGOING";
+          return next;
+        })(),
       },
     }),
   ]);
@@ -505,7 +516,15 @@ export async function adviserSaveHteEval(internId: string, fd: FormData): Promis
     if ("error" in placed) return { error: placed.error };
     const hteId = placed.id;
     if (hteId) {
-      await db.intern.update({ where: { id: internId }, data: { hteId, hteNotPlacedYet: false, hteNotPlacedAt: null } });
+      await db.intern.update({
+        where: { id: internId },
+        data: {
+          hteId,
+          hteNotPlacedYet: false,
+          hteNotPlacedAt: null,
+          ...(intern.status === "NOT_YET_STARTED" ? { status: "ONGOING" } : {}),
+        },
+      });
       if (hteAddress !== null || hteNature !== null) {
         await db.hte.update({
           where: { id: hteId },

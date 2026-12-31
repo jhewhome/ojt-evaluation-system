@@ -1,5 +1,8 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
+import { db } from "@/lib/db";
 import { requireStudent } from "@/lib/auth";
+import { internNeedsCoc } from "@/lib/data";
 import { ensureAlertsFromAt, loadStudentAlerts } from "@/lib/activity";
 import { PageHeader } from "@/components/ui";
 
@@ -15,6 +18,8 @@ function when(iso: string) {
 
 export default async function StudentAlertsPage() {
   const user = await requireStudent();
+  const interns = await db.intern.findMany({ where: { userId: user.id } });
+  if (interns.some(internNeedsCoc)) redirect("/student/upload-coc");
   const alertsFromAt = await ensureAlertsFromAt(user.id, user.alertsFromAt);
   const alerts = await loadStudentAlerts(user.id, alertsFromAt);
 

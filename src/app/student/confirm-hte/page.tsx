@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireStudent } from "@/lib/auth";
-import { internNeedsHteConfirm } from "@/lib/data";
+import { internNeedsCoc, internNeedsHteConfirm } from "@/lib/data";
 import { formatMoaDate, hteInactiveReason, hteIsActive } from "@/lib/hte-moa";
 import { loadHteList } from "@/lib/hte-list";
 import { confirmMyHte } from "@/app/actions/student";
@@ -16,6 +16,7 @@ export default async function ConfirmHtePage() {
     include: { hte: true, section: true },
     orderBy: { createdAt: "desc" },
   });
+  if (interns.some(internNeedsCoc)) redirect("/student/upload-coc");
   const intern = interns.find(internNeedsHteConfirm);
   if (!intern) redirect("/student");
 
@@ -52,7 +53,7 @@ export default async function ConfirmHtePage() {
     <>
       <PageHeader
         title="Confirm your HTE and MOA"
-        subtitle={`${intern.section.name} · Choose your Host Training Establishment and upload the MOA PDF so it can be checked against the directory.`}
+        subtitle={`${intern.section.name} · Choose your Host Training Establishment and upload the MOA PDF so it can be checked against the directory. If OJT has not started, mark that you are not yet placed.`}
       />
       <div className="card max-w-2xl space-y-4">
         {intern.hte && !currentActive && (

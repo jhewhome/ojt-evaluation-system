@@ -17,7 +17,7 @@ export default async function AccountPage() {
       />
       {user.mustChangePassword && (
         <div className="mb-4 max-w-md rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          For your security, please set your own password before accessing your OJT evaluations. Enter your temporary password as your current password.
+          For your security, please set your own password first. After that, upload your Certificate of Enrollment PDF, then confirm your HTE and MOA. Enter your temporary password as your current password.
         </div>
       )}
       {!user.mustChangePassword && user.role === "STUDENT" && (

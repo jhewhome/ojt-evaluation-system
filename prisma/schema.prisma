@@ -127,11 +127,15 @@ model Intern {
   linkSentAt         DateTime?
   adviserSeenAt      DateTime? // last time the adviser opened this student's page (used for "new" badges)
   studentSeenAt      DateTime? // last time the student opened their evaluations page
-  status             String   @default("ONGOING") // ONGOING | COMPLETED | DROPPED
+  status             String   @default("NOT_YET_STARTED") // NOT_YET_STARTED | ONGOING | COMPLETED | DROPPED
   portfolioSubmitted Boolean  @default(false)
   studentMoaFileName String?
   studentMoaStoredName String?
   studentMoaMimeType String?
+  cocFileName        String?
+  cocStoredName      String?
+  cocMimeType        String?
+  cocUploadedAt      DateTime?
   hteMoaConfirmedAt  DateTime?
   hteNotPlacedYet    Boolean  @default(false) // student said they have no HTE yet
   hteNotPlacedAt     DateTime? // when the student marked that they are not yet placed

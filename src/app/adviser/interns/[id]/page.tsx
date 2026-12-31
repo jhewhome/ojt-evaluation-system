@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireAdviser } from "@/lib/auth";
-import { EVALUATIONS_LOCKED_MESSAGE, formStatus, getIntern, hasAllSignedCopies, internEvaluationsReady, listName, publicAppUrl, supervisorLink } from "@/lib/data";
+import { EVALUATIONS_LOCKED_MESSAGE, formStatus, getIntern, hasAllSignedCopies, internEvaluationsReady, internOjtStatusLabel, internOjtStatusTone, listName, publicAppUrl, supervisorLink } from "@/lib/data";
 import { formatMoaDate, hteInactiveReason, hteIsActive } from "@/lib/hte-moa";
 import { listVisibleHteNames } from "@/lib/hte-list";
 import { FORM_LABELS, SLUG_OF, type FormKey } from "@/lib/forms";
@@ -84,7 +84,7 @@ export default async function InternPage({ params }: PageProps<"/adviser/interns
               Preview as student
             </Link>
             {intern.status !== "COMPLETED" && (
-              <Pill tone={intern.status === "DROPPED" ? "red" : "amber"}>{intern.status === "DROPPED" ? "Dropped" : "On-going OJT"}</Pill>
+              <Pill tone={internOjtStatusTone(intern.status)}>{internOjtStatusLabel(intern.status)}</Pill>
             )}
             {hasAllSignedCopies(intern) ? <Pill tone="emerald">Portfolio received</Pill> : <Pill>Portfolio pending</Pill>}
           </>
@@ -163,7 +163,9 @@ export default async function InternPage({ params }: PageProps<"/adviser/interns
             </p>
             {!evalsOpen && (
               <p className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-                {EVALUATIONS_LOCKED_MESSAGE} The student cannot copy this link until then.
+                {intern.status === "NOT_YET_STARTED"
+                  ? "OJT is not yet started. The student cannot copy this link until the Certificate of Enrollment is uploaded, OJT has started, the HTE is selected, and the MOA PDF is uploaded."
+                  : `${EVALUATIONS_LOCKED_MESSAGE} The student cannot copy this link until then.`}
               </p>
             )}
             {evalsOpen && <div className="mb-3 rounded-lg bg-stone-50 px-3 py-2 font-mono text-xs break-all">{link}</div>}
@@ -284,6 +286,25 @@ export default async function InternPage({ params }: PageProps<"/adviser/interns
         <div className="space-y-6 lg:col-span-2">
           <div className="card space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-semibold">Certificate of Enrollment</h2>
+              {intern.cocStoredName ? <Pill tone="emerald">Uploaded</Pill> : <Pill tone="amber">Waiting for student</Pill>}
+            </div>
+            {intern.cocFileName ? (
+              <p className="text-sm">
+                <a href={`/api/interns/${intern.id}/coc`} target="_blank" className="link">
+                  {intern.cocFileName}
+                </a>
+              </p>
+            ) : (
+              <p className="text-sm text-stone-600">The student has not uploaded a Certificate of Enrollment PDF yet.</p>
+            )}
+            {intern.cocUploadedAt && (
+              <p className="text-xs text-stone-500">Uploaded {formatDateTime(intern.cocUploadedAt)}</p>
+            )}
+          </div>
+
+          <div className="card space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-semibold">HTE MOA check</h2>
               {intern.hteMoaConfirmedAt ? (
                 <Pill tone="emerald">Student confirmed</Pill>
@@ -382,10 +403,12 @@ export default async function InternPage({ params }: PageProps<"/adviser/interns
                 <div>
                   <label className="label">OJT status</label>
                   <select name="status" className="input" defaultValue={intern.status}>
+                    <option value="NOT_YET_STARTED">Not yet started</option>
                     <option value="ONGOING">On-going</option>
                     <option value="COMPLETED">Completed</option>
                     <option value="DROPPED">Dropped</option>
                   </select>
+                  <p className="hint">Use Not yet started if the student is still enrolled but OJT has not begun.</p>
                 </div>
                 <div className="mt-6 text-sm text-stone-600">
                   Portfolio {hasAllSignedCopies(intern) ? "received" : "pending"}
@@ -416,7 +439,7 @@ export default async function InternPage({ params }: PageProps<"/adviser/interns
               <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
                 <div className="font-medium">First login not completed yet</div>
                 <p className="mt-1">
-                  The student still has a temporary password. Send it to them by email.
+                  The student still has a temporary password. Send it to them by email. After they log in and change it, they still upload a Certificate of Enrollment PDF, then confirm their HTE and MOA or mark that they are not yet placed.
                   {!intern.user.email && " Add their email in Student & internship details first."}
                 </p>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -456,7 +479,8 @@ export default async function InternPage({ params }: PageProps<"/adviser/interns
                 <div className="font-medium">First login not completed yet</div>
                 <p className="mt-1">
                   This student was added before temporary passwords were saved, so it can&apos;t be shown. Generate a new one to
-                  copy or email it.
+                  copy or email it. After they log in and change it, they still upload a Certificate of Enrollment PDF, then confirm
+                  their HTE and MOA or mark that they are not yet placed.
                 </p>
                 <div className="mt-2">
                   <ActionButton

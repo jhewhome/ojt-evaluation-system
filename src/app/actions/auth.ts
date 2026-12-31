@@ -63,7 +63,7 @@ export async function changePassword(fd: FormData): Promise<ActionResult> {
   if (next !== confirm) return { error: "The new passwords do not match." };
   await db.user.update({ where: { id: user.id }, data: { passwordHash: await hashPassword(next), tempPassword: null, mustChangePassword: false } });
   if (user.mustChangePassword) {
-    return { redirectTo: user.role === "ADVISER" ? "/adviser" : "/student/confirm-hte" };
+    return { redirectTo: user.role === "ADVISER" ? "/adviser" : "/student" };
   }
   return { ok: "Password updated." };
 }

@@ -169,9 +169,9 @@ export function StudentHteConfirmForm({
         </button>
       </ActionForm>
 
-      <ActionForm action={action} confirm="Continue without an HTE for now? Your adviser will see that you are not yet placed.">
+      <ActionForm action={action} confirm="Continue without an HTE for now? Your OJT status will stay Not yet started, and your adviser will see that you are not yet placed.">
         <input type="hidden" name="notPlaced" value="on" />
-        <button className="btn-secondary">I have not been placed at an HTE yet</button>
+        <button className="btn-secondary">I have not started OJT / not been placed yet</button>
       </ActionForm>
     </div>
   );

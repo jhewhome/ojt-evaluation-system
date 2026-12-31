@@ -132,6 +132,18 @@ export async function loadAdviserSubmissions(ownerId: string, alertsFromAt: Date
         signedCopy: true,
       });
     }
+    if (intern.cocUploadedAt) {
+      rows.push({
+        ...base,
+        id: `coc-${intern.id}`,
+        group: "hte",
+        title: "Certificate of Enrollment uploaded by the student",
+        detail: intern.cocFileName || "Certificate of Enrollment PDF uploaded",
+        at: intern.cocUploadedAt,
+        isNew: isTrackedNew(intern.cocUploadedAt, intern.adviserSeenAt, alertsFromAt),
+        signedCopy: null,
+      });
+    }
     if (intern.hteMoaConfirmedAt) {
       rows.push({
         ...base,

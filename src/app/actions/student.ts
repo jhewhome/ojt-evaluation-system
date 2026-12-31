@@ -8,7 +8,8 @@ import { assignHteForInternProgram } from "@/lib/hte-visibility";
 import { parseOptionalEmail } from "@/lib/validate";
 import { storeSigned } from "@/lib/signed";
 import { storeStudentMoaPdf } from "@/lib/student-moa";
-import { EVALUATIONS_LOCKED_MESSAGE, internEvaluationsReady } from "@/lib/data";
+import { storeStudentCocPdf } from "@/lib/student-coc";
+import { EVALUATIONS_LOCKED_MESSAGE, internEvaluationsReady, internNeedsCoc, internNeedsHteConfirm } from "@/lib/data";
 import type { FormKey } from "@/lib/forms";
 import type { ActionResult } from "@/components/action-form";
 
@@ -24,12 +25,32 @@ async function myIntern(internId: string) {
 
 const isSigned = (intern: { uploads: { form: string }[] }, form: FormKey) => intern.uploads.some((u) => u.form === form);
 
-function evaluationsLocked(intern: { hteId: string | null; hteNotPlacedYet: boolean }) {
+function evaluationsLocked(intern: {
+  status: string;
+  hteId: string | null;
+  hteNotPlacedYet: boolean;
+  cocStoredName: string | null;
+}) {
   return internEvaluationsReady(intern) ? null : { error: EVALUATIONS_LOCKED_MESSAGE };
+}
+
+export async function uploadMyCoc(internId: string, fd: FormData): Promise<ActionResult> {
+  const intern = await myIntern(internId);
+  const stored = await storeStudentCocPdf(intern.id, fd, Boolean(intern.cocStoredName));
+  if ("error" in stored) return { error: stored.error };
+  revalidatePath("/student");
+  revalidatePath("/student/upload-coc");
+  revalidatePath("/student/confirm-hte");
+  revalidatePath(`/adviser/interns/${intern.id}`);
+  const remaining = await db.intern.findMany({ where: { userId: intern.userId } });
+  if (remaining.some(internNeedsCoc)) return { redirectTo: "/student/upload-coc" };
+  if (remaining.some(internNeedsHteConfirm)) return { redirectTo: "/student/confirm-hte" };
+  return { redirectTo: "/student?saved=coc" };
 }
 
 export async function updateMyInternship(internId: string, fd: FormData): Promise<ActionResult> {
   const intern = await myIntern(internId);
+  if (internNeedsCoc(intern)) return { error: "Upload your Certificate of Enrollment PDF first." };
   const hteName = str(fd, "hteName");
   if (!hteName) return { error: "Enter the name of your Host Training Establishment." };
   const supervisorEmail = parseOptionalEmail(opt(fd, "supervisorEmail"), "supervisor email");
@@ -59,6 +80,7 @@ export async function updateMyInternship(internId: string, fd: FormData): Promis
       hteMoaConfirmedAt: new Date(),
       hteNotPlacedYet: false,
       hteNotPlacedAt: null,
+      ...(intern.status === "NOT_YET_STARTED" ? { status: "ONGOING" } : {}),
     },
   });
   revalidatePath("/student");
@@ -68,10 +90,16 @@ export async function updateMyInternship(internId: string, fd: FormData): Promis
 
 export async function confirmMyHte(internId: string, fd: FormData): Promise<ActionResult> {
   const intern = await myIntern(internId);
+  if (internNeedsCoc(intern)) return { error: "Upload your Certificate of Enrollment PDF first." };
   if (fd.get("notPlaced") === "on") {
     await db.intern.update({
       where: { id: intern.id },
-      data: { hteNotPlacedYet: true, hteNotPlacedAt: new Date(), hteMoaConfirmedAt: null },
+      data: {
+        hteNotPlacedYet: true,
+        hteNotPlacedAt: new Date(),
+        hteMoaConfirmedAt: null,
+        ...(intern.status === "COMPLETED" || intern.status === "DROPPED" ? {} : { status: "NOT_YET_STARTED" }),
+      },
     });
     revalidatePath("/student");
     return { redirectTo: "/student" };
@@ -90,6 +118,7 @@ export async function confirmMyHte(internId: string, fd: FormData): Promise<Acti
       hteMoaConfirmedAt: new Date(),
       hteNotPlacedYet: false,
       hteNotPlacedAt: null,
+      ...(intern.status === "NOT_YET_STARTED" || intern.status === "ONGOING" ? { status: "ONGOING" } : {}),
     },
   });
   revalidatePath("/student");
